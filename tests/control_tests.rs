@@ -151,6 +151,7 @@ fn receiver_control_initial_view_matches_startup_state() {
     assert_eq!(view.retry_attempts, 0);
     assert!(view.probe_report.is_none());
     assert!(view.devices.is_empty());
+    assert!(view.diagnostics.is_empty());
     assert!(view.recent_device_name.is_none());
     assert!(view.recommended_device_id.is_none());
 }
@@ -553,6 +554,42 @@ fn poll_active_session_error_returns_to_retry_ready_state() {
         view.status_text,
         "Audio session state check failed: WinRT call failed: fake state failure. Returned to retry-ready state."
     );
+}
+
+#[test]
+fn disconnect_adds_user_diagnostic_and_keeps_retry_available() {
+    let mut control = ready_control_with_device();
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Closed,
+        close_error: None,
+    });
+    control.connect_device("device-1", &audio);
+
+    control.poll_active_session();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(view.diagnostics.len(), 1);
+    assert_eq!(view.diagnostics[0].title, "Connection failed");
+    assert_eq!(view.recommended_device_id.as_deref(), Some("device-1"));
+}
+
+#[test]
+fn probe_issues_are_exposed_as_diagnostic_entries() {
+    let mut control = ReceiverControl::new();
+    let report = ProbeReport {
+        state: SessionState::NeedsPairing,
+        issues: vec![CompatibilityIssue::NoCandidateDevices],
+        bluetooth_available: true,
+        candidate_count: 0,
+    };
+    let probe = successful_probe(report, Vec::new());
+
+    control.refresh_environment(&probe);
+    let view = control.view();
+
+    assert_eq!(view.diagnostics.len(), 1);
+    assert_eq!(view.diagnostics[0].title, "No paired phone was found");
 }
 
 #[test]

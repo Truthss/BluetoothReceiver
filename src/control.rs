@@ -1,8 +1,8 @@
 use crate::audio::{AudioSessionHandle, open_audio_session};
-use crate::diagnostics::PrototypeError;
+use crate::diagnostics::{PrototypeError, diagnostic_for_issue};
 use crate::domain::{
-    CompatibilityIssue, ConnectionAttempt, DeviceSummary, ProbeReport, RetryDecision, RetryPolicy,
-    SessionState,
+    CompatibilityIssue, ConnectionAttempt, DeviceSummary, DiagnosticEntry, ProbeReport,
+    RetryDecision, RetryPolicy, SessionState,
 };
 use crate::probe::run_startup_probe;
 use crate::recent::RecentDevice;
@@ -55,6 +55,7 @@ pub struct ReceiverView {
     pub status_text: String,
     pub retry_attempts: u8,
     pub probe_report: Option<ProbeReport>,
+    pub diagnostics: Vec<DiagnosticEntry>,
     pub devices: Vec<DeviceSummary>,
     pub recent_device_name: Option<String>,
     pub recommended_device_id: Option<String>,
@@ -62,6 +63,7 @@ pub struct ReceiverView {
 
 pub struct ReceiverControl {
     probe_report: Option<ProbeReport>,
+    diagnostics: Vec<DiagnosticEntry>,
     devices: Vec<DeviceSummary>,
     recent_device: Option<RecentDevice>,
     session: PrototypeSession,
@@ -78,6 +80,7 @@ impl ReceiverControl {
     pub fn new() -> Self {
         Self {
             probe_report: None,
+            diagnostics: Vec::new(),
             devices: Vec::new(),
             recent_device: None,
             session: PrototypeSession::new(),
@@ -104,6 +107,7 @@ impl ReceiverControl {
             status_text: self.status_text.clone(),
             retry_attempts: self.retry_attempts_display,
             probe_report: self.probe_report.clone(),
+            diagnostics: self.diagnostics.clone(),
             devices: self.devices.clone(),
             recent_device_name: self.recent_device.as_ref().map(|device| device.name.clone()),
             recommended_device_id,
@@ -116,6 +120,7 @@ impl ReceiverControl {
 
     fn converge_after_probe_failure(&mut self) {
         self.probe_report = None;
+        self.diagnostics.clear();
         self.devices.clear();
         self.session = PrototypeSession::new();
         self.active_session = None;
@@ -171,6 +176,7 @@ impl ReceiverControl {
                 self.consecutive_failures = 0;
                 self.retry_attempts_display = success_retry_attempts_display;
                 self.last_failed_issue = None;
+                self.diagnostics.clear();
                 self.recent_device = Some(RecentDevice {
                     id: device_id.to_string(),
                     name: device_name,
@@ -183,6 +189,9 @@ impl ReceiverControl {
                 self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                 self.retry_attempts_display = self.consecutive_failures;
                 self.last_failed_issue = Self::issue_from_error(&err);
+                if let Some(issue) = self.last_failed_issue {
+                    self.diagnostics = vec![diagnostic_for_issue(issue)];
+                }
                 self.status_text = format!("Connection failed: {err}");
             }
         }
@@ -203,6 +212,18 @@ impl ReceiverControl {
                 self.last_failed_issue = None;
                 self.session.sync_from_probe(&report, devices.clone());
                 self.probe_report = Some(report);
+                self.diagnostics = self
+                    .probe_report
+                    .as_ref()
+                    .map(|report| {
+                        report
+                            .issues
+                            .iter()
+                            .copied()
+                            .map(diagnostic_for_issue)
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 self.devices = devices;
                 if let Some(recent) = &self.recent_device {
                     if self
@@ -222,6 +243,9 @@ impl ReceiverControl {
                 } else {
                     format!("Probe failed: {err}")
                 };
+                if let Some(issue) = Self::issue_from_error(&err) {
+                    self.diagnostics = vec![diagnostic_for_issue(issue)];
+                }
             }
         }
     }
@@ -280,11 +304,15 @@ impl ReceiverControl {
             Ok(false) => {
                 self.active_session = None;
                 self.session.mark_disconnected();
+                self.last_failed_issue = Some(CompatibilityIssue::ConnectionFailed);
+                self.diagnostics = vec![diagnostic_for_issue(CompatibilityIssue::ConnectionFailed)];
                 self.status_text = "Audio session ended. Returned to retry-ready state.".to_string();
             }
             Err(err) => {
                 self.active_session = None;
                 self.session.mark_recoverable_error();
+                self.last_failed_issue = Self::issue_from_error(&err);
+                self.diagnostics = vec![diagnostic_for_issue(CompatibilityIssue::ConnectionFailed)];
                 self.status_text =
                     format!("Audio session state check failed: {err}. Returned to retry-ready state.");
             }
