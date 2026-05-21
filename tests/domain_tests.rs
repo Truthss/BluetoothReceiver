@@ -7,7 +7,7 @@ use domain::{
     CompatibilityIssue, ConnectionAttempt, DiagnosticEntry, DiagnosticSeverity, RetryDecision,
     RetryPolicy, SessionState, UserAction,
 };
-use diagnostics::{render_issue_list, PrototypeError};
+use diagnostics::{diagnostic_for_issue, render_diagnostics, render_issue_list, PrototypeError};
 
 #[test]
 fn session_state_labels_are_stable() {
@@ -226,4 +226,30 @@ fn diagnostic_labels_are_stable_for_all_severities_and_actions() {
         "Plug In Bluetooth Adapter"
     );
     assert_eq!(UserAction::UsePackagedBuild.label(), "Use Packaged Build");
+}
+
+#[test]
+fn bluetooth_disabled_maps_to_recovery_diagnostic() {
+    let entry = diagnostic_for_issue(CompatibilityIssue::BluetoothDisabled);
+
+    assert_eq!(entry.severity, DiagnosticSeverity::Warning);
+    assert_eq!(entry.title, "Bluetooth is turned off");
+    assert_eq!(
+        entry.detail,
+        "Turn Bluetooth on in Windows settings, then refresh the device list."
+    );
+    assert_eq!(entry.action, UserAction::TurnBluetoothOn);
+}
+
+#[test]
+fn rendered_diagnostics_are_readable_without_debug_names() {
+    let rendered = render_diagnostics(&[
+        diagnostic_for_issue(CompatibilityIssue::BluetoothDisabled),
+        diagnostic_for_issue(CompatibilityIssue::ConnectionFailed),
+    ]);
+
+    assert_eq!(
+        rendered,
+        "[Warning] Bluetooth is turned off\nTurn Bluetooth on in Windows settings, then refresh the device list.\nAction: Turn Bluetooth On\n\n[Warning] Connection failed\nRemove the phone from Windows Bluetooth settings, pair it again, then retry.\nAction: Remove And Pair Again"
+    );
 }
