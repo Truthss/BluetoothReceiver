@@ -63,7 +63,9 @@ pub fn evaluate_probe_inputs(inputs: ProbeInputs) -> ProbeReport {
         )
     }) {
         SessionState::Unsupported
-    } else if issues.contains(&CompatibilityIssue::NoCandidateDevices) {
+    } else if issues.contains(&CompatibilityIssue::NoCandidateDevices)
+        || issues.contains(&CompatibilityIssue::BluetoothDisabled)
+    {
         SessionState::NeedsPairing
     } else {
         SessionState::Ready
