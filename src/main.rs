@@ -5,6 +5,7 @@ mod control;
 mod diagnostics;
 mod domain;
 mod probe;
+mod recent;
 mod session;
 
 use app::BluetoothReceiverApp;

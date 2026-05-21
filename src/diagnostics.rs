@@ -8,6 +8,8 @@ pub enum PrototypeError {
     WinRt(String),
     #[error("Compatibility issue: {0}")]
     Compatibility(CompatibilityIssue),
+    #[error("I/O failed: {0}")]
+    Io(String),
 }
 
 pub fn render_issue_list(issues: &[CompatibilityIssue]) -> String {
