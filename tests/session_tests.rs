@@ -107,7 +107,59 @@ fn select_device_moves_ready_session_into_connecting() {
         is_paired: true,
     }]);
 
-    session.begin_connect("device-1");
+    let connected = session.begin_connect("device-1");
 
+    assert!(connected);
     assert_eq!(session.state(), SessionState::Connecting);
+}
+
+#[test]
+fn begin_connect_rejects_unknown_or_unpaired_devices() {
+    let mut session = PrototypeSession::new();
+    let connected_while_unsupported = session.begin_connect("device-1");
+    assert!(!connected_while_unsupported);
+    assert_eq!(session.state(), SessionState::Unsupported);
+
+    session.set_ready_devices(vec![
+        domain::DeviceSummary {
+            id: "device-1".to_string(),
+            name: "Pixel 9".to_string(),
+            is_paired: true,
+        },
+        domain::DeviceSummary {
+            id: "device-2".to_string(),
+            name: "Speaker".to_string(),
+            is_paired: false,
+        },
+    ]);
+
+    let connected_unknown = session.begin_connect("unknown-device");
+    assert!(!connected_unknown);
+    assert_eq!(session.state(), SessionState::Ready);
+
+    let connected_unpaired = session.begin_connect("device-2");
+    assert!(!connected_unpaired);
+    assert_eq!(session.state(), SessionState::Ready);
+}
+
+#[test]
+fn mark_disconnected_returns_to_ready_or_needs_pairing_based_on_devices() {
+    let mut ready_session = PrototypeSession::new();
+    ready_session.set_ready_devices(vec![domain::DeviceSummary {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+        is_paired: true,
+    }]);
+    assert!(ready_session.begin_connect("device-1"));
+    ready_session.mark_disconnected();
+    assert_eq!(ready_session.state(), SessionState::Ready);
+
+    let mut needs_pairing_session = PrototypeSession::new();
+    needs_pairing_session.set_ready_devices(vec![domain::DeviceSummary {
+        id: "device-2".to_string(),
+        name: "Speaker".to_string(),
+        is_paired: false,
+    }]);
+    needs_pairing_session.mark_disconnected();
+    assert_eq!(needs_pairing_session.state(), SessionState::NeedsPairing);
 }

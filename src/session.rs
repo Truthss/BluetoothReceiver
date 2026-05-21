@@ -29,9 +29,22 @@ impl PrototypeSession {
         };
     }
 
-    pub fn begin_connect(&mut self, device_id: &str) {
+    pub fn begin_connect(&mut self, device_id: &str) -> bool {
+        if self.state != SessionState::Ready {
+            return false;
+        }
+
+        let has_paired_device = self
+            .devices
+            .iter()
+            .any(|device| device.id == device_id && device.is_paired);
+        if !has_paired_device {
+            return false;
+        }
+
         self.selected_device_id = Some(device_id.to_string());
         self.state = SessionState::Connecting;
+        true
     }
 
     pub fn mark_streaming(&mut self) {
