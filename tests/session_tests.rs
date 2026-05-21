@@ -69,3 +69,15 @@ fn bluetooth_availability_reports_disabled_state() {
     assert!(availability.adapter_present);
     assert!(!availability.bluetooth_enabled);
 }
+
+#[test]
+fn device_summary_keeps_pairing_information() {
+    let device = crate::domain::DeviceSummary {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+        is_paired: true,
+    };
+
+    assert_eq!(device.name, "Pixel 9");
+    assert!(device.is_paired);
+}

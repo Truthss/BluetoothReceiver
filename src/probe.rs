@@ -1,7 +1,8 @@
 use windows::System::Profile::AnalyticsInfo;
 
+use crate::bluetooth::{discover_audio_candidates, query_bluetooth_availability};
 use crate::diagnostics::PrototypeError;
-use crate::domain::{CompatibilityIssue, ProbeReport, SessionState};
+use crate::domain::{CompatibilityIssue, DeviceSummary, ProbeReport, SessionState};
 
 #[derive(Debug, Clone, Copy)]
 pub struct ProbeInputs {
@@ -78,4 +79,24 @@ pub fn evaluate_probe_inputs(inputs: ProbeInputs) -> ProbeReport {
         bluetooth_available: bluetooth_is_available(inputs),
         candidate_count: inputs.candidate_count,
     }
+}
+
+pub fn run_startup_probe() -> Result<(ProbeReport, Vec<DeviceSummary>), PrototypeError> {
+    let windows_build_supported = query_windows_build_supported()?;
+    let bluetooth = query_bluetooth_availability()?;
+    let devices = if bluetooth.adapter_present && bluetooth.bluetooth_enabled {
+        discover_audio_candidates()?
+    } else {
+        Vec::new()
+    };
+
+    let report = evaluate_probe_inputs(ProbeInputs {
+        windows_build_supported,
+        bluetooth_adapter_present: bluetooth.adapter_present,
+        bluetooth_enabled: bluetooth.bluetooth_enabled,
+        audio_api_available: true,
+        candidate_count: devices.iter().filter(|d| d.is_paired).count(),
+    });
+
+    Ok((report, devices))
 }

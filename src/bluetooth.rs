@@ -1,8 +1,11 @@
 use windows::Devices::Bluetooth::BluetoothAdapter;
+use windows::Devices::Enumeration::DeviceInformation;
 use windows::Devices::Radios::RadioState;
+use windows::Media::Audio::AudioPlaybackConnection;
 use windows::core::Error as WinError;
 
 use crate::diagnostics::PrototypeError;
+use crate::domain::DeviceSummary;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BluetoothAvailability {
@@ -61,6 +64,51 @@ pub fn query_bluetooth_availability() -> Result<BluetoothAvailability, Prototype
         adapter_present: true,
         bluetooth_enabled: enabled,
     })
+}
+
+pub fn discover_audio_candidates() -> Result<Vec<DeviceSummary>, PrototypeError> {
+    let selector = AudioPlaybackConnection::GetDeviceSelector().map_err(|err| {
+        PrototypeError::WinRt(format!(
+            "AudioPlaybackConnection::GetDeviceSelector failed: {err}"
+        ))
+    })?;
+
+    let device_operation = DeviceInformation::FindAllAsyncAqsFilter(&selector).map_err(|err| {
+        PrototypeError::WinRt(format!(
+            "DeviceInformation::FindAllAsyncAqsFilter failed: {err}"
+        ))
+    })?;
+    let devices = pollster::block_on(device_operation).map_err(|err| {
+        PrototypeError::WinRt(format!(
+            "DeviceInformation::FindAllAsyncAqsFilter failed: {err}"
+        ))
+    })?;
+
+    let mut results = Vec::new();
+    for device in &devices {
+        let name = device
+            .Name()
+            .map_err(|err| PrototypeError::WinRt(format!("DeviceInformation::Name failed: {err}")))?;
+        let pairing = device
+            .Pairing()
+            .map_err(|err| PrototypeError::WinRt(format!("DeviceInformation::Pairing failed: {err}")))?;
+        let is_paired = pairing.IsPaired().map_err(|err| {
+            PrototypeError::WinRt(format!(
+                "DeviceInformationPairing::IsPaired failed: {err}"
+            ))
+        })?;
+
+        results.push(DeviceSummary {
+            id: device
+                .Id()
+                .map_err(|err| PrototypeError::WinRt(format!("DeviceInformation::Id failed: {err}")))?
+                .to_string(),
+            name: name.to_string(),
+            is_paired,
+        });
+    }
+
+    Ok(results)
 }
 
 #[cfg(test)]
