@@ -96,6 +96,13 @@ impl BluetoothReceiverApp {
 
 impl eframe::App for BluetoothReceiverApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if ctx.input(|input| input.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            return;
+        }
+
         egui::CentralPanel::default().show_inside(ui, |ui| {
             self.render_content(ui);
         });

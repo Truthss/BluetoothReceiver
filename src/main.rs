@@ -7,6 +7,7 @@ mod domain;
 mod probe;
 mod recent;
 mod session;
+mod tray;
 
 use app::BluetoothReceiverApp;
 
