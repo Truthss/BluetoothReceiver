@@ -148,6 +148,7 @@ fn receiver_control_initial_view_matches_startup_state() {
 
     assert_eq!(view.state, SessionState::Unsupported);
     assert_eq!(view.status_text, "Press Refresh Environment to probe support.");
+    assert_eq!(view.retry_attempts, 0);
     assert!(view.probe_report.is_none());
     assert!(view.devices.is_empty());
     assert!(view.recent_device_name.is_none());
@@ -336,6 +337,57 @@ fn connect_device_failure_returns_to_retry_ready_state() {
     assert_eq!(
         view.status_text,
         "Connection failed: Compatibility issue: Remote audio connection failed. Re-pair and retry."
+    );
+}
+
+#[test]
+fn retry_last_device_reuses_recent_device_and_marks_attempt_count() {
+    let mut control = ready_control_with_device();
+    let failing_audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+    control.connect_device("device-1", &failing_audio);
+
+    let success_audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.retry_last_device(&success_audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.retry_attempts, 2);
+    assert_eq!(view.status_text, "Retry 2 succeeded. Streaming from Pixel 9.");
+}
+
+#[test]
+fn retry_last_device_stops_after_three_connection_failures() {
+    let mut control = ready_control_with_device();
+
+    for expected_attempt in 1..=3 {
+        let audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+            CompatibilityIssue::ConnectionFailed,
+        ));
+        if expected_attempt == 1 {
+            control.connect_device("device-1", &audio);
+        } else {
+            control.retry_last_device(&audio);
+        }
+        assert_eq!(control.view().retry_attempts, expected_attempt);
+    }
+
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.retry_last_device(&audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(view.retry_attempts, 3);
+    assert_eq!(
+        view.status_text,
+        "Retry paused after 3 failed attempt(s). Remove And Pair Again."
     );
 }
 

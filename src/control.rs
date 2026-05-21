@@ -1,6 +1,9 @@
 use crate::audio::{AudioSessionHandle, open_audio_session};
 use crate::diagnostics::PrototypeError;
-use crate::domain::{DeviceSummary, ProbeReport, SessionState};
+use crate::domain::{
+    CompatibilityIssue, ConnectionAttempt, DeviceSummary, ProbeReport, RetryDecision, RetryPolicy,
+    SessionState,
+};
 use crate::probe::run_startup_probe;
 use crate::recent::RecentDevice;
 use crate::session::PrototypeSession;
@@ -50,6 +53,7 @@ impl AudioGateway for WindowsAudioGateway {
 pub struct ReceiverView {
     pub state: SessionState,
     pub status_text: String,
+    pub retry_attempts: u8,
     pub probe_report: Option<ProbeReport>,
     pub devices: Vec<DeviceSummary>,
     pub recent_device_name: Option<String>,
@@ -62,6 +66,10 @@ pub struct ReceiverControl {
     recent_device: Option<RecentDevice>,
     session: PrototypeSession,
     active_session: Option<Box<dyn AudioSession>>,
+    retry_policy: RetryPolicy,
+    consecutive_failures: u8,
+    last_failed_issue: Option<CompatibilityIssue>,
+    last_attempt_device_id: Option<String>,
     status_text: String,
 }
 
@@ -73,6 +81,10 @@ impl ReceiverControl {
             recent_device: None,
             session: PrototypeSession::new(),
             active_session: None,
+            retry_policy: RetryPolicy::default(),
+            consecutive_failures: 0,
+            last_failed_issue: None,
+            last_attempt_device_id: None,
             status_text: "Press Refresh Environment to probe support.".to_string(),
         }
     }
@@ -88,6 +100,7 @@ impl ReceiverControl {
         ReceiverView {
             state: self.session.state(),
             status_text: self.status_text.clone(),
+            retry_attempts: self.consecutive_failures,
             probe_report: self.probe_report.clone(),
             devices: self.devices.clone(),
             recent_device_name: self.recent_device.as_ref().map(|device| device.name.clone()),
@@ -111,6 +124,59 @@ impl ReceiverControl {
         match handle.close() {
             Ok(()) => None,
             Err(err) => Some(format!("Failed to close previous audio session: {err}")),
+        }
+    }
+
+    fn issue_from_error(err: &PrototypeError) -> Option<CompatibilityIssue> {
+        match err {
+            PrototypeError::Compatibility(issue) => Some(*issue),
+            PrototypeError::WinRt(_) | PrototypeError::Io(_) => {
+                Some(CompatibilityIssue::ConnectionFailed)
+            }
+        }
+    }
+
+    fn device_name_for(&self, device_id: &str) -> String {
+        self.devices
+            .iter()
+            .find(|device| device.id == device_id)
+            .map(|device| device.name.clone())
+            .unwrap_or_else(|| device_id.to_string())
+    }
+
+    fn open_device_with_status<A: AudioGateway>(
+        &mut self,
+        device_id: &str,
+        audio_gateway: &A,
+        success_status: String,
+    ) {
+        if !self.session.begin_connect(device_id) {
+            self.status_text = format!("Connect skipped for {device_id}: session not ready.");
+            return;
+        }
+
+        let device_name = self.device_name_for(device_id);
+        self.last_attempt_device_id = Some(device_id.to_string());
+
+        match audio_gateway.open_audio_session(device_id) {
+            Ok(handle) => {
+                self.active_session = Some(handle);
+                self.session.mark_streaming();
+                self.consecutive_failures = 0;
+                self.last_failed_issue = None;
+                self.recent_device = Some(RecentDevice {
+                    id: device_id.to_string(),
+                    name: device_name,
+                });
+                self.status_text = success_status;
+            }
+            Err(err) => {
+                self.active_session = None;
+                self.session.mark_recoverable_error();
+                self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+                self.last_failed_issue = Self::issue_from_error(&err);
+                self.status_text = format!("Connection failed: {err}");
+            }
         }
     }
 
@@ -150,32 +216,46 @@ impl ReceiverControl {
     }
 
     pub fn connect_device<A: AudioGateway>(&mut self, device_id: &str, audio_gateway: &A) {
-        if !self.session.begin_connect(device_id) {
-            self.status_text = format!("Connect skipped for {device_id}: session not ready.");
+        let device_name = self.device_name_for(device_id);
+        self.open_device_with_status(
+            device_id,
+            audio_gateway,
+            format!("Streaming from {device_name}."),
+        );
+    }
+
+    pub fn retry_last_device<A: AudioGateway>(&mut self, audio_gateway: &A) {
+        let Some(device_id) = self
+            .last_attempt_device_id
+            .clone()
+            .or_else(|| self.recent_device.as_ref().map(|recent| recent.id.clone()))
+        else {
+            self.status_text = "Retry skipped: no previous device is available.".to_string();
             return;
-        }
+        };
 
-        let device_name = self
-            .devices
-            .iter()
-            .find(|device| device.id == device_id)
-            .map(|device| device.name.clone())
-            .unwrap_or_else(|| device_id.to_string());
-
-        match audio_gateway.open_audio_session(device_id) {
-            Ok(handle) => {
-                self.active_session = Some(handle);
-                self.session.mark_streaming();
-                self.recent_device = Some(RecentDevice {
-                    id: device_id.to_string(),
-                    name: device_name.clone(),
-                });
-                self.status_text = format!("Streaming from {device_name}.");
+        match self.retry_policy.decide(ConnectionAttempt {
+            consecutive_failures: self.consecutive_failures,
+            last_issue: self.last_failed_issue,
+        }) {
+            RetryDecision::RetryNow => {
+                let next_attempt = self.consecutive_failures.saturating_add(1);
+                let device_name = self.device_name_for(&device_id);
+                self.open_device_with_status(
+                    &device_id,
+                    audio_gateway,
+                    format!("Retry {next_attempt} succeeded. Streaming from {device_name}."),
+                );
+                if self.session.state() == SessionState::Streaming {
+                    self.consecutive_failures = next_attempt;
+                }
             }
-            Err(err) => {
-                self.active_session = None;
-                self.session.mark_recoverable_error();
-                self.status_text = format!("Connection failed: {err}");
+            RetryDecision::AskUserRecovery(action) | RetryDecision::Blocked(action) => {
+                self.status_text = format!(
+                    "Retry paused after {} failed attempt(s). {}.",
+                    self.consecutive_failures,
+                    action.label()
+                );
             }
         }
     }
