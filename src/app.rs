@@ -11,6 +11,7 @@ pub struct BluetoothReceiverApp {
     audio_gateway: WindowsAudioGateway,
     recent_store: RecentDeviceStore,
     tray_receiver: Option<Receiver<crate::tray::TrayCommand>>,
+    quit_requested: bool,
 }
 
 impl BluetoothReceiverApp {
@@ -27,6 +28,7 @@ impl BluetoothReceiverApp {
             audio_gateway: WindowsAudioGateway,
             recent_store,
             tray_receiver,
+            quit_requested: false,
         }
     }
 }
@@ -42,6 +44,7 @@ impl BluetoothReceiverApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             }
             crate::tray::TrayCommand::Quit => {
+                self.quit_requested = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -133,7 +136,7 @@ impl eframe::App for BluetoothReceiverApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.drain_tray_commands(&ctx);
-        if ctx.input(|input| input.viewport().close_requested()) {
+        if ctx.input(|input| input.viewport().close_requested()) && !self.quit_requested {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             return;
