@@ -2,6 +2,7 @@ use crate::audio::{AudioSessionHandle, open_audio_session};
 use crate::diagnostics::PrototypeError;
 use crate::domain::{DeviceSummary, ProbeReport, SessionState};
 use crate::probe::run_startup_probe;
+use crate::recent::RecentDevice;
 use crate::session::PrototypeSession;
 
 pub trait ProbeGateway {
@@ -51,11 +52,14 @@ pub struct ReceiverView {
     pub status_text: String,
     pub probe_report: Option<ProbeReport>,
     pub devices: Vec<DeviceSummary>,
+    pub recent_device_name: Option<String>,
+    pub recommended_device_id: Option<String>,
 }
 
 pub struct ReceiverControl {
     probe_report: Option<ProbeReport>,
     devices: Vec<DeviceSummary>,
+    recent_device: Option<RecentDevice>,
     session: PrototypeSession,
     active_session: Option<Box<dyn AudioSession>>,
     status_text: String,
@@ -66,6 +70,7 @@ impl ReceiverControl {
         Self {
             probe_report: None,
             devices: Vec::new(),
+            recent_device: None,
             session: PrototypeSession::new(),
             active_session: None,
             status_text: "Press Refresh Environment to probe support.".to_string(),
@@ -73,12 +78,25 @@ impl ReceiverControl {
     }
 
     pub fn view(&self) -> ReceiverView {
+        let recommended_device_id = self.recent_device.as_ref().and_then(|recent| {
+            self.devices
+                .iter()
+                .find(|device| device.id == recent.id && device.is_paired)
+                .map(|device| device.id.clone())
+        });
+
         ReceiverView {
             state: self.session.state(),
             status_text: self.status_text.clone(),
             probe_report: self.probe_report.clone(),
             devices: self.devices.clone(),
+            recent_device_name: self.recent_device.as_ref().map(|device| device.name.clone()),
+            recommended_device_id,
         }
+    }
+
+    pub fn remember_recent_device(&mut self, recent_device: RecentDevice) {
+        self.recent_device = Some(recent_device);
     }
 
     fn converge_after_probe_failure(&mut self) {
@@ -109,6 +127,16 @@ impl ReceiverControl {
                 self.session.sync_from_probe(&report, devices.clone());
                 self.probe_report = Some(report);
                 self.devices = devices;
+                if let Some(recent) = &self.recent_device {
+                    if self
+                        .devices
+                        .iter()
+                        .any(|device| device.id == recent.id && device.is_paired)
+                    {
+                        self.status_text =
+                            format!("{} Recent device {} is ready.", self.status_text, recent.name);
+                    }
+                }
             }
             Err(err) => {
                 self.converge_after_probe_failure();
@@ -138,6 +166,10 @@ impl ReceiverControl {
             Ok(handle) => {
                 self.active_session = Some(handle);
                 self.session.mark_streaming();
+                self.recent_device = Some(RecentDevice {
+                    id: device_id.to_string(),
+                    name: device_name.clone(),
+                });
                 self.status_text = format!("Streaming from {device_name}.");
             }
             Err(err) => {

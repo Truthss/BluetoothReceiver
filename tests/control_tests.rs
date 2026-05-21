@@ -12,12 +12,15 @@ mod audio;
 mod session;
 #[path = "../src/control.rs"]
 mod control;
+#[path = "../src/recent.rs"]
+mod recent;
 
 use std::cell::RefCell;
 
 use control::{AudioGateway, AudioSession, ProbeGateway, ReceiverControl};
 use diagnostics::PrototypeError;
 use domain::{CompatibilityIssue, DeviceSummary, ProbeReport, SessionState};
+use recent::RecentDevice;
 
 #[derive(Debug, Clone)]
 struct FakeProbeGateway {
@@ -147,6 +150,8 @@ fn receiver_control_initial_view_matches_startup_state() {
     assert_eq!(view.status_text, "Press Refresh Environment to probe support.");
     assert!(view.probe_report.is_none());
     assert!(view.devices.is_empty());
+    assert!(view.recent_device_name.is_none());
+    assert!(view.recommended_device_id.is_none());
 }
 
 #[test]
@@ -161,6 +166,26 @@ fn refresh_environment_syncs_report_devices_and_ready_state() {
     assert_eq!(view.devices, vec![paired_pixel()]);
     assert_eq!(view.probe_report, Some(ready_report(1)));
     assert_eq!(view.status_text, "Probe complete: 1 candidate device(s).");
+}
+
+#[test]
+fn refresh_marks_recent_device_when_it_is_still_available() {
+    let mut control = ReceiverControl::new();
+    control.remember_recent_device(RecentDevice {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+    });
+
+    let probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    control.refresh_environment(&probe);
+    let view = control.view();
+
+    assert_eq!(view.recent_device_name.as_deref(), Some("Pixel 9"));
+    assert_eq!(view.recommended_device_id.as_deref(), Some("device-1"));
+    assert_eq!(
+        view.status_text,
+        "Probe complete: 1 candidate device(s). Recent device Pixel 9 is ready."
+    );
 }
 
 #[test]
@@ -195,6 +220,21 @@ fn connect_device_opens_audio_session_and_marks_streaming() {
 
     assert_eq!(view.state, SessionState::Streaming);
     assert_eq!(view.status_text, "Streaming from Pixel 9.");
+}
+
+#[test]
+fn connect_success_updates_recent_device_view() {
+    let mut control = ready_control_with_device();
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+
+    control.connect_device("device-1", &audio);
+    let view = control.view();
+
+    assert_eq!(view.recent_device_name.as_deref(), Some("Pixel 9"));
+    assert_eq!(view.recommended_device_id.as_deref(), Some("device-1"));
 }
 
 #[test]
@@ -301,6 +341,6 @@ fn refresh_environment_closes_previous_session_and_reports_close_warning() {
     assert_eq!(view.state, SessionState::Ready);
     assert_eq!(
         view.status_text,
-        "Probe complete: 1 candidate device(s). Failed to close previous audio session: WinRT call failed: fake close failure"
+        "Probe complete: 1 candidate device(s). Failed to close previous audio session: WinRT call failed: fake close failure Recent device Pixel 9 is ready."
     );
 }
