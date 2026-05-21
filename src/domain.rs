@@ -1,3 +1,5 @@
+use std::fmt;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionState {
     Unsupported,
@@ -47,6 +49,12 @@ impl CompatibilityIssue {
             }
             Self::ConnectionFailed => "Remote audio connection failed. Re-pair and retry.",
         }
+    }
+}
+
+impl fmt::Display for CompatibilityIssue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message())
     }
 }
 

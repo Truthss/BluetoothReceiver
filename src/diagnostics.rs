@@ -4,7 +4,7 @@ use crate::domain::CompatibilityIssue;
 pub enum PrototypeError {
     #[error("WinRT call failed: {0}")]
     WinRt(String),
-    #[error("Compatibility issue: {0:?}")]
+    #[error("Compatibility issue: {0}")]
     Compatibility(CompatibilityIssue),
 }
 

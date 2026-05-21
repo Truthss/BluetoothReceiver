@@ -4,7 +4,7 @@ mod domain;
 mod diagnostics;
 
 use domain::{CompatibilityIssue, SessionState};
-use diagnostics::render_issue_list;
+use diagnostics::{render_issue_list, PrototypeError};
 
 #[test]
 fn session_state_labels_are_stable() {
@@ -40,4 +40,10 @@ fn render_issue_list_formats_multiple_lines() {
         rendered,
         "- No Bluetooth adapter detected.\n- Required Windows runtime capability is unavailable in portable mode."
     );
+}
+
+#[test]
+fn prototype_error_compatibility_is_user_facing() {
+    let err = PrototypeError::Compatibility(CompatibilityIssue::BluetoothAdapterMissing);
+    assert_eq!(err.to_string(), "Compatibility issue: No Bluetooth adapter detected.");
 }
