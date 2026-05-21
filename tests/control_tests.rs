@@ -392,6 +392,28 @@ fn retry_last_device_stops_after_three_connection_failures() {
 }
 
 #[test]
+fn retry_last_device_falls_back_to_recent_device_when_last_attempt_is_absent() {
+    let mut control = ReceiverControl::new();
+    control.remember_recent_device(RecentDevice {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+    });
+    let probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    control.refresh_environment(&probe);
+
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.retry_last_device(&audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.retry_attempts, 1);
+    assert_eq!(view.status_text, "Retry 1 succeeded. Streaming from Pixel 9.");
+}
+
+#[test]
 fn poll_active_session_keeps_streaming_when_audio_session_is_open() {
     let mut control = ready_control_with_device();
     let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
