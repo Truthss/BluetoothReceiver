@@ -106,7 +106,95 @@ fn retry_policy_blocks_terminal_compatibility_failures() {
 }
 
 #[test]
-fn diagnostic_entries_have_stable_labels() {
+fn retry_policy_maps_remaining_compatibility_issues() {
+    let policy = RetryPolicy::default();
+
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 0,
+            last_issue: Some(CompatibilityIssue::BluetoothAdapterMissing),
+        }),
+        RetryDecision::Blocked(UserAction::PlugInBluetoothAdapter)
+    );
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 0,
+            last_issue: Some(CompatibilityIssue::BluetoothDisabled),
+        }),
+        RetryDecision::AskUserRecovery(UserAction::TurnBluetoothOn)
+    );
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 0,
+            last_issue: Some(CompatibilityIssue::NoCandidateDevices),
+        }),
+        RetryDecision::AskUserRecovery(UserAction::OpenWindowsBluetoothSettings)
+    );
+}
+
+#[test]
+fn retry_policy_retry_count_boundaries_are_explicit() {
+    let policy = RetryPolicy::default();
+
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 0,
+            last_issue: Some(CompatibilityIssue::ConnectionFailed),
+        }),
+        RetryDecision::RetryNow
+    );
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 1,
+            last_issue: Some(CompatibilityIssue::ConnectionFailed),
+        }),
+        RetryDecision::RetryNow
+    );
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 2,
+            last_issue: Some(CompatibilityIssue::ConnectionFailed),
+        }),
+        RetryDecision::RetryNow
+    );
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 3,
+            last_issue: Some(CompatibilityIssue::ConnectionFailed),
+        }),
+        RetryDecision::AskUserRecovery(UserAction::RepairDevice)
+    );
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 4,
+            last_issue: Some(CompatibilityIssue::ConnectionFailed),
+        }),
+        RetryDecision::AskUserRecovery(UserAction::RepairDevice)
+    );
+}
+
+#[test]
+fn retry_policy_none_issue_matches_connection_failed_behavior() {
+    let policy = RetryPolicy::default();
+
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 2,
+            last_issue: None,
+        }),
+        RetryDecision::RetryNow
+    );
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 3,
+            last_issue: None,
+        }),
+        RetryDecision::AskUserRecovery(UserAction::RepairDevice)
+    );
+}
+
+#[test]
+fn diagnostic_labels_are_stable_for_all_severities_and_actions() {
     let entry = DiagnosticEntry {
         severity: DiagnosticSeverity::Warning,
         title: "Bluetooth is off".to_string(),
@@ -116,4 +204,26 @@ fn diagnostic_entries_have_stable_labels() {
 
     assert_eq!(entry.severity.label(), "Warning");
     assert_eq!(entry.action.label(), "Turn Bluetooth On");
+
+    assert_eq!(DiagnosticSeverity::Info.label(), "Info");
+    assert_eq!(DiagnosticSeverity::Warning.label(), "Warning");
+    assert_eq!(DiagnosticSeverity::Error.label(), "Error");
+
+    assert_eq!(UserAction::None.label(), "No Action");
+    assert_eq!(UserAction::Retry.label(), "Retry");
+    assert_eq!(UserAction::TurnBluetoothOn.label(), "Turn Bluetooth On");
+    assert_eq!(
+        UserAction::OpenWindowsBluetoothSettings.label(),
+        "Open Windows Bluetooth Settings"
+    );
+    assert_eq!(UserAction::RepairDevice.label(), "Remove And Pair Again");
+    assert_eq!(
+        UserAction::CheckWindowsVersion.label(),
+        "Check Windows Version"
+    );
+    assert_eq!(
+        UserAction::PlugInBluetoothAdapter.label(),
+        "Plug In Bluetooth Adapter"
+    );
+    assert_eq!(UserAction::UsePackagedBuild.label(), "Use Packaged Build");
 }

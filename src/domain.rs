@@ -86,6 +86,7 @@ impl ProbeReport {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectionAttempt {
+    /// Consecutive failures already observed before this decision is made.
     pub consecutive_failures: u8,
     pub last_issue: Option<CompatibilityIssue>,
 }
