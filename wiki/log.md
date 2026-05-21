@@ -1,0 +1,37 @@
+# Wiki Log
+
+> Chronological record of wiki activity
+> Format: `## [YYYY-MM-DD] action | subject`
+
+## [2026-05-21] create | Wiki initialized
+- Project: BluetoothReceiver
+- Domain: Project knowledge wiki for BluetoothReceiver
+- Location: E:\Git\BluetoothReceiver\wiki
+
+## [2026-05-21] ingest | Windows remote audio playback docs
+- Added source note: `wiki/sources/web/2026-05-21-windows-remote-audio-playback.md`
+- Captured Microsoft documentation about `AudioPlaybackConnection`, A2DP sink enablement, and desktop WinRT limitations
+
+## [2026-05-21] create | Windows A2DP sink feasibility query
+- Added query page: `wiki/queries/windows-a2dp-sink-feasibility.md`
+- Linked the query from `wiki/index.md`
+
+## [2026-05-21] ingest | Windows packaging constraint docs
+- Added source note: `wiki/sources/web/2026-05-21-windows-packaging-constraints.md`
+- Captured package identity and unpackaged deployment constraints from Microsoft packaging docs
+
+## [2026-05-21] create | Portable mode constraint decision
+- Added decision page: `wiki/decisions/portable-mode-constraint.md`
+- Linked the decision from `wiki/index.md`
+
+## [2026-05-21] create | Initial design spec
+- Added spec: `docs/superpowers/specs/2026-05-21-windows-bluetooth-audio-sink-design.md`
+- Recorded the approved concept, architecture, validation, milestones, and success criteria
+
+## [2026-05-21] create | Windows Bluetooth audio receiver MVP feature
+- Added feature page: `wiki/features/windows-bluetooth-audio-receiver-mvp.md`
+- Linked the feature from `wiki/index.md`
+
+## [2026-05-21] create | Windows native A2DP sink mainline decision
+- Added decision page: `wiki/decisions/windows-native-a2dp-sink-mainline.md`
+- Linked the decision from `wiki/index.md`
