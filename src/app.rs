@@ -1,4 +1,5 @@
 use eframe::egui;
+use std::sync::mpsc::Receiver;
 
 use crate::control::{ReceiverControl, WindowsAudioGateway, WindowsProbeGateway};
 use crate::diagnostics::render_diagnostics;
@@ -9,10 +10,11 @@ pub struct BluetoothReceiverApp {
     probe_gateway: WindowsProbeGateway,
     audio_gateway: WindowsAudioGateway,
     recent_store: RecentDeviceStore,
+    tray_receiver: Option<Receiver<crate::tray::TrayCommand>>,
 }
 
-impl Default for BluetoothReceiverApp {
-    fn default() -> Self {
+impl BluetoothReceiverApp {
+    pub fn new(tray_receiver: Option<Receiver<crate::tray::TrayCommand>>) -> Self {
         let recent_store = RecentDeviceStore::portable_default();
         let mut control = ReceiverControl::new();
         if let Ok(Some(recent_device)) = recent_store.load() {
@@ -24,11 +26,38 @@ impl Default for BluetoothReceiverApp {
             probe_gateway: WindowsProbeGateway,
             audio_gateway: WindowsAudioGateway,
             recent_store,
+            tray_receiver,
         }
     }
 }
 
 impl BluetoothReceiverApp {
+    fn apply_tray_command(&mut self, ctx: &egui::Context, command: crate::tray::TrayCommand) {
+        match command {
+            crate::tray::TrayCommand::ShowWindow => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            crate::tray::TrayCommand::HideWindow => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            }
+            crate::tray::TrayCommand::Quit => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn drain_tray_commands(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.tray_receiver.as_ref() else {
+            return;
+        };
+
+        let commands = receiver.try_iter().collect::<Vec<_>>();
+        for command in commands {
+            self.apply_tray_command(ctx, command);
+        }
+    }
+
     fn render_content(&mut self, ui: &mut egui::Ui) {
         self.control.poll_active_session();
 
@@ -94,9 +123,16 @@ impl BluetoothReceiverApp {
     }
 }
 
+impl Default for BluetoothReceiverApp {
+    fn default() -> Self {
+        Self::new(None)
+    }
+}
+
 impl eframe::App for BluetoothReceiverApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.drain_tray_commands(&ctx);
         if ctx.input(|input| input.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));

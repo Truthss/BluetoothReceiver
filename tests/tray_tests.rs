@@ -9,3 +9,10 @@ fn tray_menu_items_map_to_commands() {
     assert_eq!(TrayMenuItem::Hide.command(), TrayCommand::HideWindow);
     assert_eq!(TrayMenuItem::Quit.command(), TrayCommand::Quit);
 }
+
+#[test]
+fn tray_command_labels_are_stable() {
+    assert_eq!(TrayCommand::ShowWindow.label(), "Show");
+    assert_eq!(TrayCommand::HideWindow.label(), "Hide");
+    assert_eq!(TrayCommand::Quit.label(), "Quit");
+}

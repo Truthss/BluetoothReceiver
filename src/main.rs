@@ -12,6 +12,11 @@ mod tray;
 use app::BluetoothReceiverApp;
 
 fn main() -> eframe::Result {
+    let (tray_sender, tray_receiver) = std::sync::mpsc::channel();
+
+    #[cfg(target_os = "windows")]
+    let _tray_runtime = tray::TrayRuntime::new(tray_sender).ok();
+
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([420.0, 520.0])
@@ -21,6 +26,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "BluetoothReceiver",
         options,
-        Box::new(|_cc| Ok(Box::new(BluetoothReceiverApp::default()))),
+        Box::new(move |_cc| Ok(Box::new(BluetoothReceiverApp::new(Some(tray_receiver))))),
     )
 }
