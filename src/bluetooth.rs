@@ -98,17 +98,23 @@ pub fn discover_audio_candidates() -> Result<Vec<DeviceSummary>, PrototypeError>
             ))
         })?;
 
-        results.push(DeviceSummary {
-            id: device
-                .Id()
-                .map_err(|err| PrototypeError::WinRt(format!("DeviceInformation::Id failed: {err}")))?
-                .to_string(),
-            name: name.to_string(),
-            is_paired,
-        });
+        if is_paired {
+            results.push(DeviceSummary {
+                id: device
+                    .Id()
+                    .map_err(|err| PrototypeError::WinRt(format!("DeviceInformation::Id failed: {err}")))?
+                    .to_string(),
+                name: name.to_string(),
+                is_paired,
+            });
+        }
     }
 
     Ok(results)
+}
+
+pub fn audio_playback_api_available() -> bool {
+    AudioPlaybackConnection::GetDeviceSelector().is_ok()
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 use windows::System::Profile::AnalyticsInfo;
 
-use crate::bluetooth::{discover_audio_candidates, query_bluetooth_availability};
+use crate::bluetooth::{
+    audio_playback_api_available, discover_audio_candidates, query_bluetooth_availability,
+};
 use crate::diagnostics::PrototypeError;
 use crate::domain::{CompatibilityIssue, DeviceSummary, ProbeReport, SessionState};
 
@@ -15,6 +17,18 @@ pub struct ProbeInputs {
 
 fn bluetooth_is_available(inputs: ProbeInputs) -> bool {
     inputs.bluetooth_adapter_present && inputs.bluetooth_enabled
+}
+
+fn should_discover_candidates(
+    windows_build_supported: bool,
+    bluetooth_adapter_present: bool,
+    bluetooth_enabled: bool,
+    audio_api_available: bool,
+) -> bool {
+    windows_build_supported
+        && bluetooth_adapter_present
+        && bluetooth_enabled
+        && audio_api_available
 }
 
 pub fn windows_build_is_supported(device_family_version: &str) -> bool {
@@ -84,7 +98,13 @@ pub fn evaluate_probe_inputs(inputs: ProbeInputs) -> ProbeReport {
 pub fn run_startup_probe() -> Result<(ProbeReport, Vec<DeviceSummary>), PrototypeError> {
     let windows_build_supported = query_windows_build_supported()?;
     let bluetooth = query_bluetooth_availability()?;
-    let devices = if bluetooth.adapter_present && bluetooth.bluetooth_enabled {
+    let audio_api_available = audio_playback_api_available();
+    let devices = if should_discover_candidates(
+        windows_build_supported,
+        bluetooth.adapter_present,
+        bluetooth.bluetooth_enabled,
+        audio_api_available,
+    ) {
         discover_audio_candidates()?
     } else {
         Vec::new()
@@ -94,9 +114,23 @@ pub fn run_startup_probe() -> Result<(ProbeReport, Vec<DeviceSummary>), Prototyp
         windows_build_supported,
         bluetooth_adapter_present: bluetooth.adapter_present,
         bluetooth_enabled: bluetooth.bluetooth_enabled,
-        audio_api_available: true,
-        candidate_count: devices.iter().filter(|d| d.is_paired).count(),
+        audio_api_available,
+        candidate_count: devices.len(),
     });
 
     Ok((report, devices))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_discover_candidates;
+
+    #[test]
+    fn discovery_requires_all_compatibility_gates() {
+        assert!(!should_discover_candidates(false, true, true, true));
+        assert!(!should_discover_candidates(true, false, true, true));
+        assert!(!should_discover_candidates(true, true, false, true));
+        assert!(!should_discover_candidates(true, true, true, false));
+        assert!(should_discover_candidates(true, true, true, true));
+    }
 }
