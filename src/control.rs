@@ -68,6 +68,7 @@ pub struct ReceiverControl {
     active_session: Option<Box<dyn AudioSession>>,
     retry_policy: RetryPolicy,
     consecutive_failures: u8,
+    retry_attempts_display: u8,
     last_failed_issue: Option<CompatibilityIssue>,
     last_attempt_device_id: Option<String>,
     status_text: String,
@@ -83,6 +84,7 @@ impl ReceiverControl {
             active_session: None,
             retry_policy: RetryPolicy::default(),
             consecutive_failures: 0,
+            retry_attempts_display: 0,
             last_failed_issue: None,
             last_attempt_device_id: None,
             status_text: "Press Refresh Environment to probe support.".to_string(),
@@ -100,7 +102,7 @@ impl ReceiverControl {
         ReceiverView {
             state: self.session.state(),
             status_text: self.status_text.clone(),
-            retry_attempts: self.consecutive_failures,
+            retry_attempts: self.retry_attempts_display,
             probe_report: self.probe_report.clone(),
             devices: self.devices.clone(),
             recent_device_name: self.recent_device.as_ref().map(|device| device.name.clone()),
@@ -117,6 +119,9 @@ impl ReceiverControl {
         self.devices.clear();
         self.session = PrototypeSession::new();
         self.active_session = None;
+        self.consecutive_failures = 0;
+        self.retry_attempts_display = 0;
+        self.last_failed_issue = None;
     }
 
     fn close_active_session(&mut self) -> Option<String> {
@@ -149,6 +154,7 @@ impl ReceiverControl {
         device_id: &str,
         audio_gateway: &A,
         success_status: String,
+        success_retry_attempts_display: u8,
     ) {
         if !self.session.begin_connect(device_id) {
             self.status_text = format!("Connect skipped for {device_id}: session not ready.");
@@ -163,6 +169,7 @@ impl ReceiverControl {
                 self.active_session = Some(handle);
                 self.session.mark_streaming();
                 self.consecutive_failures = 0;
+                self.retry_attempts_display = success_retry_attempts_display;
                 self.last_failed_issue = None;
                 self.recent_device = Some(RecentDevice {
                     id: device_id.to_string(),
@@ -174,6 +181,7 @@ impl ReceiverControl {
                 self.active_session = None;
                 self.session.mark_recoverable_error();
                 self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+                self.retry_attempts_display = self.consecutive_failures;
                 self.last_failed_issue = Self::issue_from_error(&err);
                 self.status_text = format!("Connection failed: {err}");
             }
@@ -190,6 +198,9 @@ impl ReceiverControl {
                     status_text = format!("{status_text} {close_warning}");
                 }
                 self.status_text = status_text;
+                self.consecutive_failures = 0;
+                self.retry_attempts_display = 0;
+                self.last_failed_issue = None;
                 self.session.sync_from_probe(&report, devices.clone());
                 self.probe_report = Some(report);
                 self.devices = devices;
@@ -221,6 +232,7 @@ impl ReceiverControl {
             device_id,
             audio_gateway,
             format!("Streaming from {device_name}."),
+            0,
         );
     }
 
@@ -245,10 +257,8 @@ impl ReceiverControl {
                     &device_id,
                     audio_gateway,
                     format!("Retry {next_attempt} succeeded. Streaming from {device_name}."),
+                    next_attempt,
                 );
-                if self.session.state() == SessionState::Streaming {
-                    self.consecutive_failures = next_attempt;
-                }
             }
             RetryDecision::AskUserRecovery(action) | RetryDecision::Blocked(action) => {
                 self.status_text = format!(
