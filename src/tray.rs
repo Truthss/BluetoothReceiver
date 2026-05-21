@@ -39,7 +39,10 @@ pub struct TrayRuntime {
 
 #[cfg(target_os = "windows")]
 impl TrayRuntime {
-    pub fn new(sender: std::sync::mpsc::Sender<TrayCommand>) -> Result<Self, String> {
+    pub fn new(
+        sender: std::sync::mpsc::Sender<TrayCommand>,
+        egui_ctx: eframe::egui::Context,
+    ) -> Result<Self, String> {
         use tray_icon::menu::{Menu, MenuEvent, MenuItem};
         use tray_icon::{Icon, TrayIconBuilder};
 
@@ -77,7 +80,9 @@ impl TrayRuntime {
                 };
 
                 if let Some(command) = command {
-                    let _ = sender.send(command);
+                    if sender.send(command).is_ok() {
+                        egui_ctx.request_repaint();
+                    }
                 }
             }
         });

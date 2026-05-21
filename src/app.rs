@@ -11,11 +11,16 @@ pub struct BluetoothReceiverApp {
     audio_gateway: WindowsAudioGateway,
     recent_store: RecentDeviceStore,
     tray_receiver: Option<Receiver<crate::tray::TrayCommand>>,
+    #[cfg(target_os = "windows")]
+    _tray_runtime: Option<crate::tray::TrayRuntime>,
     quit_requested: bool,
 }
 
 impl BluetoothReceiverApp {
-    pub fn new(tray_receiver: Option<Receiver<crate::tray::TrayCommand>>) -> Self {
+    pub fn new(
+        tray_receiver: Option<Receiver<crate::tray::TrayCommand>>,
+        #[cfg(target_os = "windows")] tray_runtime: Option<crate::tray::TrayRuntime>,
+    ) -> Self {
         let recent_store = RecentDeviceStore::portable_default();
         let mut control = ReceiverControl::new();
         if let Ok(Some(recent_device)) = recent_store.load() {
@@ -28,6 +33,8 @@ impl BluetoothReceiverApp {
             audio_gateway: WindowsAudioGateway,
             recent_store,
             tray_receiver,
+            #[cfg(target_os = "windows")]
+            _tray_runtime: tray_runtime,
             quit_requested: false,
         }
     }
@@ -128,7 +135,11 @@ impl BluetoothReceiverApp {
 
 impl Default for BluetoothReceiverApp {
     fn default() -> Self {
-        Self::new(None)
+        Self::new(
+            None,
+            #[cfg(target_os = "windows")]
+            None,
+        )
     }
 }
 
