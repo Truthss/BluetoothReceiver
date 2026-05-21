@@ -28,6 +28,12 @@ impl Default for BluetoothReceiverApp {
 }
 
 impl BluetoothReceiverApp {
+    fn converge_after_probe_failure(&mut self) {
+        self.probe_report = None;
+        self.devices.clear();
+        self.session = PrototypeSession::new();
+    }
+
     fn close_active_session(&mut self) -> Option<String> {
         let handle = self.active_session.take()?;
         match handle.close() {
@@ -81,6 +87,7 @@ impl BluetoothReceiverApp {
                     self.devices = devices;
                 }
                 Err(err) => {
+                    self.converge_after_probe_failure();
                     self.status_text = if let Some(close_warning) = close_warning {
                         format!("Probe failed: {err}. {close_warning}")
                     } else {
@@ -138,5 +145,30 @@ impl eframe::App for BluetoothReceiverApp {
         egui::CentralPanel::default().show_inside(ui, |ui| {
             self.render_content(ui);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BluetoothReceiverApp;
+    use crate::domain::DeviceSummary;
+
+    #[test]
+    fn converge_after_probe_failure_clears_stale_probe_and_session_state() {
+        let mut app = BluetoothReceiverApp::default();
+        app.probe_report = Some(crate::domain::ProbeReport::unsupported(Vec::new()));
+        app.devices = vec![DeviceSummary {
+            id: "device-1".to_string(),
+            name: "Headphones".to_string(),
+            is_paired: true,
+        }];
+        app.session.set_ready_devices(app.devices.clone());
+        assert_eq!(app.session.state().label(), "Ready");
+
+        app.converge_after_probe_failure();
+
+        assert!(app.probe_report.is_none());
+        assert!(app.devices.is_empty());
+        assert_eq!(app.session.state().label(), "Unsupported");
     }
 }
