@@ -32,8 +32,29 @@ impl BluetoothReceiverApp {
     fn render_content(&mut self, ui: &mut egui::Ui) {
         self.control.poll_active_session();
 
-        let view = self.control.view();
         ui.heading("BluetoothReceiver");
+
+        let mut refresh_clicked = false;
+        let mut retry_clicked = false;
+        let mut hide_clicked = false;
+        ui.horizontal(|ui| {
+            refresh_clicked = ui.button("Refresh").clicked();
+            retry_clicked = ui.button("Retry").clicked();
+            hide_clicked = ui.button("Hide Window").clicked();
+        });
+
+        if refresh_clicked {
+            self.control.refresh_environment(&self.probe_gateway);
+        }
+        if retry_clicked {
+            self.control.retry_last_device(&self.audio_gateway);
+        }
+        if hide_clicked {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+
+        let view = self.control.view();
         ui.label(format!("State: {}", view.state.label()));
         ui.label(&view.status_text);
 
@@ -41,20 +62,6 @@ impl BluetoothReceiverApp {
             ui.label(format!("Recent device: {name}"));
         }
 
-        ui.horizontal(|ui| {
-            if ui.button("Refresh").clicked() {
-                self.control.refresh_environment(&self.probe_gateway);
-            }
-            if ui.button("Retry").clicked() {
-                self.control.retry_last_device(&self.audio_gateway);
-            }
-            if ui.button("Hide Window").clicked() {
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            }
-        });
-
-        let view = self.control.view();
         if !view.diagnostics.is_empty() {
             ui.separator();
             ui.label("Diagnostics:");
@@ -73,11 +80,14 @@ impl BluetoothReceiverApp {
                 };
                 ui.label(format!("{} ({marker})", device.name));
                 if ui.button("Connect").clicked() {
+                    let pre_connect_recommended =
+                        view.recommended_device_id.as_deref() == Some(device.id.as_str());
                     self.control.connect_device(&device.id, &self.audio_gateway);
-                    let updated = self.control.view();
-                    if updated.recommended_device_id.as_deref() == Some(device.id.as_str()) {
+                    if pre_connect_recommended {
                         let _ = self.recent_store.save(device);
                     }
+                    ui.ctx().request_repaint();
+                    return;
                 }
             });
         }
