@@ -31,6 +31,7 @@ impl RecentDeviceStore {
         let content = match fs::read_to_string(&self.path) {
             Ok(content) => content,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) if err.kind() == std::io::ErrorKind::InvalidData => return Ok(None),
             Err(err) => {
                 return Err(PrototypeError::Io(format!(
                     "RecentDeviceStore::load failed: {err}"
