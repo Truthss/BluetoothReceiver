@@ -47,3 +47,10 @@ fn prototype_error_compatibility_is_user_facing() {
     let err = PrototypeError::Compatibility(CompatibilityIssue::BluetoothAdapterMissing);
     assert_eq!(err.to_string(), "Compatibility issue: No Bluetooth adapter detected.");
 }
+#[test]
+fn connection_failed_issue_has_expected_message() {
+    assert_eq!(
+        crate::domain::CompatibilityIssue::ConnectionFailed.message(),
+        "Remote audio connection failed. Re-pair and retry."
+    );
+}
