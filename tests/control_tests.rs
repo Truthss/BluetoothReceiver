@@ -454,6 +454,43 @@ fn retry_success_resets_failure_budget_for_next_failure() {
 }
 
 #[test]
+fn successful_refresh_clears_stale_failure_diagnostics_when_probe_has_no_issues() {
+    let mut control = ready_control_with_device();
+    let failing_audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+    control.connect_device("device-1", &failing_audio);
+    assert_eq!(control.view().diagnostics.len(), 1);
+
+    let clean_probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    control.refresh_environment(&clean_probe);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert!(view.diagnostics.is_empty());
+}
+
+#[test]
+fn successful_retry_clears_previous_failure_diagnostics() {
+    let mut control = ready_control_with_device();
+    let failing_audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+    control.connect_device("device-1", &failing_audio);
+    assert_eq!(control.view().diagnostics.len(), 1);
+
+    let success_audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.retry_last_device(&success_audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert!(view.diagnostics.is_empty());
+}
+
+#[test]
 fn retry_pause_is_cleared_by_successful_refresh_and_retry_can_proceed() {
     let mut control = ready_control_with_device();
 
@@ -554,6 +591,39 @@ fn poll_active_session_error_returns_to_retry_ready_state() {
         view.status_text,
         "Audio session state check failed: WinRT call failed: fake state failure. Returned to retry-ready state."
     );
+}
+
+#[test]
+fn poll_active_session_error_uses_same_connection_failed_diagnostic_as_disconnect() {
+    let mut closed_control = ready_control_with_device();
+    let closed_audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Closed,
+        close_error: None,
+    });
+    closed_control.connect_device("device-1", &closed_audio);
+    closed_control.poll_active_session();
+    let closed_diag = closed_control
+        .view()
+        .diagnostics
+        .into_iter()
+        .next()
+        .expect("closed poll should expose disconnect diagnostic");
+
+    let mut error_control = ready_control_with_device();
+    let error_audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Error,
+        close_error: None,
+    });
+    error_control.connect_device("device-1", &error_audio);
+    error_control.poll_active_session();
+    let error_diag = error_control
+        .view()
+        .diagnostics
+        .into_iter()
+        .next()
+        .expect("error poll should expose disconnect diagnostic");
+
+    assert_eq!(error_diag, closed_diag);
 }
 
 #[test]
