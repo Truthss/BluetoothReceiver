@@ -163,3 +163,21 @@ fn mark_disconnected_returns_to_ready_or_needs_pairing_based_on_devices() {
     needs_pairing_session.mark_disconnected();
     assert_eq!(needs_pairing_session.state(), SessionState::NeedsPairing);
 }
+
+#[test]
+fn recoverable_error_falls_back_to_ready_and_allows_retry_connect() {
+    let mut session = PrototypeSession::new();
+    session.set_ready_devices(vec![domain::DeviceSummary {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+        is_paired: true,
+    }]);
+
+    assert!(session.begin_connect("device-1"));
+    session.mark_recoverable_error();
+    assert_eq!(session.state(), SessionState::Ready);
+
+    let retry_connected = session.begin_connect("device-1");
+    assert!(retry_connected);
+    assert_eq!(session.state(), SessionState::Connecting);
+}

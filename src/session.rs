@@ -8,6 +8,14 @@ pub struct PrototypeSession {
 }
 
 impl PrototypeSession {
+    fn fallback_state_from_devices(&self) -> SessionState {
+        if self.devices.iter().any(|d| d.is_paired) {
+            SessionState::Ready
+        } else {
+            SessionState::NeedsPairing
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             state: SessionState::Unsupported,
@@ -52,14 +60,10 @@ impl PrototypeSession {
     }
 
     pub fn mark_recoverable_error(&mut self) {
-        self.state = SessionState::RecoverableError;
+        self.state = self.fallback_state_from_devices();
     }
 
     pub fn mark_disconnected(&mut self) {
-        self.state = if self.devices.iter().any(|d| d.is_paired) {
-            SessionState::Ready
-        } else {
-            SessionState::NeedsPairing
-        };
+        self.state = self.fallback_state_from_devices();
     }
 }
