@@ -53,3 +53,7 @@
 - Added runbook page: `wiki/runbooks/milestone-2-validation.md`
 - Linked the runbook from `wiki/index.md`
 - Covers retry, disconnect recovery, recent-device memory, tray behavior, and final verification commands
+
+## [2026-05-22] implement | Milestone 2 usable lightweight tool
+- Added stable retry flow, disconnect recovery diagnostics, recent-device memory, and tray-oriented window behavior
+- Verified with `cargo test`, `cargo check`, and executable smoke launch
