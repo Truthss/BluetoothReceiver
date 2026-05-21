@@ -81,3 +81,16 @@ fn device_summary_keeps_pairing_information() {
     assert_eq!(device.name, "Pixel 9");
     assert!(device.is_paired);
 }
+
+#[test]
+fn unsupported_windows_does_not_report_no_candidate_devices() {
+    let report = evaluate_probe_inputs(ProbeInputs {
+        windows_build_supported: false,
+        bluetooth_adapter_present: true,
+        bluetooth_enabled: true,
+        audio_api_available: true,
+        candidate_count: 0,
+    });
+
+    assert!(!report.issues.contains(&CompatibilityIssue::NoCandidateDevices));
+}

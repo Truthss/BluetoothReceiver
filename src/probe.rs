@@ -65,7 +65,10 @@ pub fn evaluate_probe_inputs(inputs: ProbeInputs) -> ProbeReport {
     if !inputs.audio_api_available {
         issues.push(CompatibilityIssue::PortableRuntimeUnsupported);
     }
-    if bluetooth_is_available(inputs) && inputs.audio_api_available && inputs.candidate_count == 0
+    if inputs.windows_build_supported
+        && bluetooth_is_available(inputs)
+        && inputs.audio_api_available
+        && inputs.candidate_count == 0
     {
         issues.push(CompatibilityIssue::NoCandidateDevices);
     }
