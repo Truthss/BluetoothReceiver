@@ -1,6 +1,8 @@
 use eframe::egui;
+use windows::Media::Audio::AudioPlaybackConnectionState;
 
 use crate::audio::{AudioSessionHandle, open_audio_session};
+use crate::diagnostics::render_issue_list;
 use crate::domain::{DeviceSummary, ProbeReport};
 use crate::probe::run_startup_probe;
 use crate::session::PrototypeSession;
@@ -26,23 +28,73 @@ impl Default for BluetoothReceiverApp {
 }
 
 impl BluetoothReceiverApp {
+    fn close_active_session(&mut self) -> Option<String> {
+        let handle = self.active_session.take()?;
+        match handle.close() {
+            Ok(()) => None,
+            Err(err) => Some(format!("Failed to close previous audio session: {err}")),
+        }
+    }
+
+    fn poll_active_session(&mut self) {
+        let Some(handle) = self.active_session.as_ref() else {
+            return;
+        };
+
+        match handle.current_state() {
+            Ok(AudioPlaybackConnectionState::Opened) => {}
+            Ok(state) => {
+                self.active_session = None;
+                self.session.mark_disconnected();
+                self.status_text =
+                    format!("Audio session ended ({state:?}). Returned to retry-ready state.");
+            }
+            Err(err) => {
+                self.active_session = None;
+                self.session.mark_recoverable_error();
+                self.status_text =
+                    format!("Audio session state check failed: {err}. Returned to retry-ready state.");
+            }
+        }
+    }
+
     fn render_content(&mut self, ui: &mut egui::Ui) {
+        self.poll_active_session();
+
         ui.heading("BluetoothReceiver Prototype");
         ui.label(format!("State: {}", self.session.state().label()));
         ui.label(&self.status_text);
 
         if ui.button("Refresh Environment").clicked() {
-                match run_startup_probe() {
-                    Ok((report, devices)) => {
-                        self.status_text =
-                            format!("Probe complete: {} candidate device(s).", devices.len());
-                        self.session.sync_from_probe(&report, devices.clone());
-                        self.probe_report = Some(report);
-                        self.devices = devices;
+            let close_warning = self.close_active_session();
+
+            match run_startup_probe() {
+                Ok((report, devices)) => {
+                    let mut status_text =
+                        format!("Probe complete: {} candidate device(s).", devices.len());
+                    if let Some(close_warning) = close_warning {
+                        status_text = format!("{status_text} {close_warning}");
                     }
-                Err(err) => {
-                    self.status_text = format!("Probe failed: {err}");
+                    self.status_text = status_text;
+                    self.session.sync_from_probe(&report, devices.clone());
+                    self.probe_report = Some(report);
+                    self.devices = devices;
                 }
+                Err(err) => {
+                    self.status_text = if let Some(close_warning) = close_warning {
+                        format!("Probe failed: {err}. {close_warning}")
+                    } else {
+                        format!("Probe failed: {err}")
+                    };
+                }
+            }
+        }
+
+        if let Some(report) = &self.probe_report {
+            if !report.issues.is_empty() {
+                ui.separator();
+                ui.label("Probe diagnostics:");
+                ui.monospace(render_issue_list(&report.issues));
             }
         }
 
