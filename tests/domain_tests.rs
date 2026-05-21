@@ -3,7 +3,10 @@ mod domain;
 #[path = "../src/diagnostics.rs"]
 mod diagnostics;
 
-use domain::{CompatibilityIssue, SessionState};
+use domain::{
+    CompatibilityIssue, ConnectionAttempt, DiagnosticEntry, DiagnosticSeverity, RetryDecision,
+    RetryPolicy, SessionState, UserAction,
+};
 use diagnostics::{render_issue_list, PrototypeError};
 
 #[test]
@@ -53,4 +56,64 @@ fn connection_failed_issue_has_expected_message() {
         crate::domain::CompatibilityIssue::ConnectionFailed.message(),
         "Remote audio connection failed. Re-pair and retry."
     );
+}
+
+#[test]
+fn retry_policy_allows_three_attempts_for_recoverable_connection_failures() {
+    let policy = RetryPolicy::default();
+
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 0,
+            last_issue: Some(CompatibilityIssue::ConnectionFailed),
+        }),
+        RetryDecision::RetryNow
+    );
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 2,
+            last_issue: Some(CompatibilityIssue::ConnectionFailed),
+        }),
+        RetryDecision::RetryNow
+    );
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 3,
+            last_issue: Some(CompatibilityIssue::ConnectionFailed),
+        }),
+        RetryDecision::AskUserRecovery(UserAction::RepairDevice)
+    );
+}
+
+#[test]
+fn retry_policy_blocks_terminal_compatibility_failures() {
+    let policy = RetryPolicy::default();
+
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 0,
+            last_issue: Some(CompatibilityIssue::WindowsVersionTooOld),
+        }),
+        RetryDecision::Blocked(UserAction::CheckWindowsVersion)
+    );
+    assert_eq!(
+        policy.decide(ConnectionAttempt {
+            consecutive_failures: 0,
+            last_issue: Some(CompatibilityIssue::PortableRuntimeUnsupported),
+        }),
+        RetryDecision::Blocked(UserAction::UsePackagedBuild)
+    );
+}
+
+#[test]
+fn diagnostic_entries_have_stable_labels() {
+    let entry = DiagnosticEntry {
+        severity: DiagnosticSeverity::Warning,
+        title: "Bluetooth is off".to_string(),
+        detail: "Turn Bluetooth on in Windows settings, then refresh.".to_string(),
+        action: UserAction::TurnBluetoothOn,
+    };
+
+    assert_eq!(entry.severity.label(), "Warning");
+    assert_eq!(entry.action.label(), "Turn Bluetooth On");
 }
