@@ -1,7 +1,10 @@
 #[path = "../src/domain.rs"]
 mod domain;
+#[path = "../src/diagnostics.rs"]
+mod diagnostics;
 
 use domain::{CompatibilityIssue, SessionState};
+use diagnostics::render_issue_list;
 
 #[test]
 fn session_state_labels_are_stable() {
@@ -23,5 +26,18 @@ fn compatibility_issue_messages_are_user_facing() {
     assert_eq!(
         CompatibilityIssue::PortableRuntimeUnsupported.message(),
         "Required Windows runtime capability is unavailable in portable mode."
+    );
+}
+
+#[test]
+fn render_issue_list_formats_multiple_lines() {
+    let rendered = render_issue_list(&[
+        CompatibilityIssue::BluetoothAdapterMissing,
+        CompatibilityIssue::PortableRuntimeUnsupported,
+    ]);
+
+    assert_eq!(
+        rendered,
+        "- No Bluetooth adapter detected.\n- Required Windows runtime capability is unavailable in portable mode."
     );
 }
