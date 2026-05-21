@@ -16,6 +16,8 @@
 
 ## Runbooks
 
+- [[runbooks/milestone-1-validation|Milestone 1 Validation]]
+
 ## Queries
 
 - [[queries/windows-a2dp-sink-feasibility|Windows A2DP Sink Feasibility]]

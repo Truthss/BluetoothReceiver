@@ -35,3 +35,11 @@
 ## [2026-05-21] create | Windows native A2DP sink mainline decision
 - Added decision page: `wiki/decisions/windows-native-a2dp-sink-mainline.md`
 - Linked the decision from `wiki/index.md`
+
+## [2026-05-21] create | Milestone 1 prototype implementation plan
+- Added implementation plan: `docs/superpowers/plans/2026-05-21-bluetooth-audio-sink-prototype.md`
+- Plan scope is limited to capability-validation prototype work
+
+## [2026-05-21] create | Milestone 1 validation runbook
+- Added runbook page: `wiki/runbooks/milestone-1-validation.md`
+- Linked the runbook from `wiki/index.md`
