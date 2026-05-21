@@ -6,10 +6,13 @@ mod diagnostics;
 mod probe;
 #[path = "../src/bluetooth.rs"]
 mod bluetooth;
+#[path = "../src/session.rs"]
+mod session;
 
 use domain::{CompatibilityIssue, SessionState};
 use bluetooth::BluetoothAvailability;
 use probe::{ProbeInputs, evaluate_probe_inputs};
+use session::PrototypeSession;
 
 #[test]
 fn probe_marks_unsupported_when_bluetooth_is_missing() {
@@ -93,4 +96,18 @@ fn unsupported_windows_does_not_report_no_candidate_devices() {
     });
 
     assert!(!report.issues.contains(&CompatibilityIssue::NoCandidateDevices));
+}
+
+#[test]
+fn select_device_moves_ready_session_into_connecting() {
+    let mut session = PrototypeSession::new();
+    session.set_ready_devices(vec![domain::DeviceSummary {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+        is_paired: true,
+    }]);
+
+    session.begin_connect("device-1");
+
+    assert_eq!(session.state(), SessionState::Connecting);
 }
