@@ -189,6 +189,53 @@ fn refresh_marks_recent_device_when_it_is_still_available() {
 }
 
 #[test]
+fn refresh_failure_keeps_recent_device_name_without_recommendation() {
+    let mut control = ReceiverControl::new();
+    control.remember_recent_device(RecentDevice {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+    });
+
+    let failing_probe = failing_probe(CompatibilityIssue::BluetoothAdapterMissing);
+    control.refresh_environment(&failing_probe);
+    let view = control.view();
+
+    assert_eq!(view.recent_device_name.as_deref(), Some("Pixel 9"));
+    assert!(view.recommended_device_id.is_none());
+}
+
+#[test]
+fn refresh_without_paired_recent_device_keeps_name_without_ready_suffix() {
+    let mut control = ReceiverControl::new();
+    control.remember_recent_device(RecentDevice {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+    });
+    let probe = successful_probe(
+        ready_report(2),
+        vec![
+            DeviceSummary {
+                id: "other-device".to_string(),
+                name: "Other Headset".to_string(),
+                is_paired: true,
+            },
+            DeviceSummary {
+                id: "device-1".to_string(),
+                name: "Pixel 9".to_string(),
+                is_paired: false,
+            },
+        ],
+    );
+
+    control.refresh_environment(&probe);
+    let view = control.view();
+
+    assert_eq!(view.recent_device_name.as_deref(), Some("Pixel 9"));
+    assert!(view.recommended_device_id.is_none());
+    assert_eq!(view.status_text, "Probe complete: 2 candidate device(s).");
+}
+
+#[test]
 fn refresh_environment_failure_clears_stale_probe_devices_and_session_state() {
     let mut control = ReceiverControl::new();
     let ready_probe = successful_probe(ready_report(1), vec![paired_pixel()]);
@@ -235,6 +282,27 @@ fn connect_success_updates_recent_device_view() {
 
     assert_eq!(view.recent_device_name.as_deref(), Some("Pixel 9"));
     assert_eq!(view.recommended_device_id.as_deref(), Some("device-1"));
+}
+
+#[test]
+fn connect_failure_preserves_previously_remembered_recent_device() {
+    let mut control = ReceiverControl::new();
+    control.remember_recent_device(RecentDevice {
+        id: "previous-device".to_string(),
+        name: "Bose QC".to_string(),
+    });
+    let probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    control.refresh_environment(&probe);
+
+    let audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+
+    control.connect_device("device-1", &audio);
+    let view = control.view();
+
+    assert_eq!(view.recent_device_name.as_deref(), Some("Bose QC"));
+    assert!(view.recommended_device_id.is_none());
 }
 
 #[test]
