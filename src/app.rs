@@ -1,20 +1,29 @@
 use eframe::egui;
 
 use crate::control::{ReceiverControl, WindowsAudioGateway, WindowsProbeGateway};
-use crate::diagnostics::render_issue_list;
+use crate::diagnostics::render_diagnostics;
+use crate::recent::RecentDeviceStore;
 
 pub struct BluetoothReceiverApp {
     control: ReceiverControl,
     probe_gateway: WindowsProbeGateway,
     audio_gateway: WindowsAudioGateway,
+    recent_store: RecentDeviceStore,
 }
 
 impl Default for BluetoothReceiverApp {
     fn default() -> Self {
+        let recent_store = RecentDeviceStore::portable_default();
+        let mut control = ReceiverControl::new();
+        if let Ok(Some(recent_device)) = recent_store.load() {
+            control.remember_recent_device(recent_device);
+        }
+
         Self {
-            control: ReceiverControl::new(),
+            control,
             probe_gateway: WindowsProbeGateway,
             audio_gateway: WindowsAudioGateway,
+            recent_store,
         }
     }
 }
@@ -24,38 +33,51 @@ impl BluetoothReceiverApp {
         self.control.poll_active_session();
 
         let view = self.control.view();
-        ui.heading("BluetoothReceiver Prototype");
+        ui.heading("BluetoothReceiver");
         ui.label(format!("State: {}", view.state.label()));
         ui.label(&view.status_text);
 
-        if ui.button("Refresh Environment").clicked() {
-            self.control.refresh_environment(&self.probe_gateway);
+        if let Some(name) = &view.recent_device_name {
+            ui.label(format!("Recent device: {name}"));
         }
 
-        let view = self.control.view();
-        if let Some(report) = &view.probe_report {
-            if !report.issues.is_empty() {
-                ui.separator();
-                ui.label("Probe diagnostics:");
-                ui.monospace(render_issue_list(&report.issues));
+        ui.horizontal(|ui| {
+            if ui.button("Refresh").clicked() {
+                self.control.refresh_environment(&self.probe_gateway);
             }
+            if ui.button("Retry").clicked() {
+                self.control.retry_last_device(&self.audio_gateway);
+            }
+            if ui.button("Hide Window").clicked() {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            }
+        });
+
+        let view = self.control.view();
+        if !view.diagnostics.is_empty() {
+            ui.separator();
+            ui.label("Diagnostics:");
+            ui.monospace(render_diagnostics(&view.diagnostics));
         }
 
         ui.separator();
         for device in &view.devices {
             ui.horizontal(|ui| {
-                ui.label(format!(
-                    "{} ({})",
-                    device.name,
-                    if device.is_paired {
-                        "paired"
-                    } else {
-                        "not paired"
-                    }
-                ));
+                let marker = if view.recommended_device_id.as_deref() == Some(device.id.as_str()) {
+                    "recent"
+                } else if device.is_paired {
+                    "paired"
+                } else {
+                    "not paired"
+                };
+                ui.label(format!("{} ({marker})", device.name));
                 if ui.button("Connect").clicked() {
-                    self.control
-                        .connect_device(&device.id, &self.audio_gateway);
+                    self.control.connect_device(&device.id, &self.audio_gateway);
+                    let updated = self.control.view();
+                    if updated.recommended_device_id.as_deref() == Some(device.id.as_str()) {
+                        let _ = self.recent_store.save(device);
+                    }
                 }
             });
         }
