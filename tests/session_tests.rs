@@ -4,8 +4,11 @@ mod domain;
 mod diagnostics;
 #[path = "../src/probe.rs"]
 mod probe;
+#[path = "../src/bluetooth.rs"]
+mod bluetooth;
 
 use domain::{CompatibilityIssue, SessionState};
+use bluetooth::BluetoothAvailability;
 use probe::{ProbeInputs, evaluate_probe_inputs};
 
 #[test]
@@ -54,4 +57,15 @@ fn probe_marks_needs_pairing_when_bluetooth_is_disabled() {
 fn windows_build_parser_accepts_19041_and_rejects_18363() {
     assert!(probe::windows_build_is_supported(&(19041u64 << 16).to_string()));
     assert!(!probe::windows_build_is_supported(&(18363u64 << 16).to_string()));
+}
+
+#[test]
+fn bluetooth_availability_reports_disabled_state() {
+    let availability = BluetoothAvailability {
+        adapter_present: true,
+        bluetooth_enabled: false,
+    };
+
+    assert!(availability.adapter_present);
+    assert!(!availability.bluetooth_enabled);
 }

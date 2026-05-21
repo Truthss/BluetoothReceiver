@@ -12,6 +12,10 @@ pub struct ProbeInputs {
     pub candidate_count: usize,
 }
 
+fn bluetooth_is_available(inputs: ProbeInputs) -> bool {
+    inputs.bluetooth_adapter_present && inputs.bluetooth_enabled
+}
+
 pub fn windows_build_is_supported(device_family_version: &str) -> bool {
     let Ok(raw) = device_family_version.parse::<u64>() else {
         return false;
@@ -46,10 +50,7 @@ pub fn evaluate_probe_inputs(inputs: ProbeInputs) -> ProbeReport {
     if !inputs.audio_api_available {
         issues.push(CompatibilityIssue::PortableRuntimeUnsupported);
     }
-    if inputs.bluetooth_adapter_present
-        && inputs.bluetooth_enabled
-        && inputs.audio_api_available
-        && inputs.candidate_count == 0
+    if bluetooth_is_available(inputs) && inputs.audio_api_available && inputs.candidate_count == 0
     {
         issues.push(CompatibilityIssue::NoCandidateDevices);
     }
@@ -74,7 +75,7 @@ pub fn evaluate_probe_inputs(inputs: ProbeInputs) -> ProbeReport {
     ProbeReport {
         state,
         issues,
-        bluetooth_available: inputs.bluetooth_adapter_present && inputs.bluetooth_enabled,
+        bluetooth_available: bluetooth_is_available(inputs),
         candidate_count: inputs.candidate_count,
     }
 }
