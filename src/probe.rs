@@ -113,12 +113,13 @@ pub fn run_startup_probe() -> Result<(ProbeReport, Vec<DeviceSummary>), Prototyp
         Vec::new()
     };
 
+    let candidate_count = devices.len();
     let report = evaluate_probe_inputs(ProbeInputs {
         windows_build_supported,
         bluetooth_adapter_present: bluetooth.adapter_present,
         bluetooth_enabled: bluetooth.bluetooth_enabled,
         audio_api_available,
-        candidate_count: devices.len(),
+        candidate_count,
     });
 
     Ok((report, devices))

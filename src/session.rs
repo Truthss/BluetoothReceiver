@@ -1,4 +1,4 @@
-use crate::domain::{DeviceSummary, SessionState};
+use crate::domain::{DeviceSummary, ProbeReport, SessionState};
 
 #[derive(Debug)]
 pub struct PrototypeSession {
@@ -30,10 +30,18 @@ impl PrototypeSession {
 
     pub fn set_ready_devices(&mut self, devices: Vec<DeviceSummary>) {
         self.devices = devices;
-        self.state = if self.devices.iter().any(|d| d.is_paired) {
-            SessionState::Ready
-        } else {
-            SessionState::NeedsPairing
+        self.state = self.fallback_state_from_devices();
+        self.selected_device_id = None;
+    }
+
+    pub fn sync_from_probe(&mut self, report: &ProbeReport, devices: Vec<DeviceSummary>) {
+        self.devices = devices;
+        self.selected_device_id = None;
+        self.state = match report.state {
+            SessionState::Unsupported => SessionState::Unsupported,
+            SessionState::NeedsPairing => SessionState::NeedsPairing,
+            SessionState::Ready => self.fallback_state_from_devices(),
+            _ => self.fallback_state_from_devices(),
         };
     }
 
