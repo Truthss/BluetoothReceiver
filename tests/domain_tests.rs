@@ -229,16 +229,78 @@ fn diagnostic_labels_are_stable_for_all_severities_and_actions() {
 }
 
 #[test]
-fn bluetooth_disabled_maps_to_recovery_diagnostic() {
-    let entry = diagnostic_for_issue(CompatibilityIssue::BluetoothDisabled);
+fn diagnostic_for_issue_maps_all_compatibility_issues_with_exact_contract() {
+    let cases = [
+        (
+            CompatibilityIssue::WindowsVersionTooOld,
+            DiagnosticEntry {
+                severity: DiagnosticSeverity::Error,
+                title: "Windows version is too old".to_string(),
+                detail:
+                    "Remote Bluetooth audio playback requires Windows 10 version 2004 or newer."
+                        .to_string(),
+                action: UserAction::CheckWindowsVersion,
+            },
+        ),
+        (
+            CompatibilityIssue::BluetoothAdapterMissing,
+            DiagnosticEntry {
+                severity: DiagnosticSeverity::Error,
+                title: "No Bluetooth adapter was found".to_string(),
+                detail: "Connect or enable a Bluetooth adapter, then refresh the environment."
+                    .to_string(),
+                action: UserAction::PlugInBluetoothAdapter,
+            },
+        ),
+        (
+            CompatibilityIssue::BluetoothDisabled,
+            DiagnosticEntry {
+                severity: DiagnosticSeverity::Warning,
+                title: "Bluetooth is turned off".to_string(),
+                detail: "Turn Bluetooth on in Windows settings, then refresh the device list."
+                    .to_string(),
+                action: UserAction::TurnBluetoothOn,
+            },
+        ),
+        (
+            CompatibilityIssue::NoCandidateDevices,
+            DiagnosticEntry {
+                severity: DiagnosticSeverity::Warning,
+                title: "No paired phone was found".to_string(),
+                detail:
+                    "Pair the Android phone in Windows Bluetooth settings, then refresh."
+                        .to_string(),
+                action: UserAction::OpenWindowsBluetoothSettings,
+            },
+        ),
+        (
+            CompatibilityIssue::PortableRuntimeUnsupported,
+            DiagnosticEntry {
+                severity: DiagnosticSeverity::Error,
+                title: "Portable mode cannot access the required Windows API".to_string(),
+                detail:
+                    "This PC requires a packaged build or a reduced receiving-assistant mode."
+                        .to_string(),
+                action: UserAction::UsePackagedBuild,
+            },
+        ),
+        (
+            CompatibilityIssue::ConnectionFailed,
+            DiagnosticEntry {
+                severity: DiagnosticSeverity::Warning,
+                title: "Connection failed".to_string(),
+                detail:
+                    "Remove the phone from Windows Bluetooth settings, pair it again, then retry."
+                        .to_string(),
+                action: UserAction::RepairDevice,
+            },
+        ),
+    ];
 
-    assert_eq!(entry.severity, DiagnosticSeverity::Warning);
-    assert_eq!(entry.title, "Bluetooth is turned off");
-    assert_eq!(
-        entry.detail,
-        "Turn Bluetooth on in Windows settings, then refresh the device list."
-    );
-    assert_eq!(entry.action, UserAction::TurnBluetoothOn);
+    for (issue, expected) in cases {
+        let entry = diagnostic_for_issue(issue);
+        assert_eq!(entry, expected);
+    }
 }
 
 #[test]
