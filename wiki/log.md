@@ -43,3 +43,8 @@
 ## [2026-05-21] create | Milestone 1 validation runbook
 - Added runbook page: `wiki/runbooks/milestone-1-validation.md`
 - Linked the runbook from `wiki/index.md`
+
+## [2026-05-21] refactor | Receiver control orchestration
+- Added `src/control.rs` to own probe, connect, polling, close, and recovery orchestration
+- Reduced `src/app.rs` to rendering and forwarding user actions
+- Added `tests/control_tests.rs` so control-layer lifecycle behavior runs without egui or real WinRT calls

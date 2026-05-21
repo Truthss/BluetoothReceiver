@@ -1,6 +1,7 @@
 mod app;
 mod audio;
 mod bluetooth;
+mod control;
 mod diagnostics;
 mod domain;
 mod probe;

@@ -1,0 +1,306 @@
+#[path = "../src/domain.rs"]
+mod domain;
+#[path = "../src/diagnostics.rs"]
+mod diagnostics;
+#[path = "../src/probe.rs"]
+mod probe;
+#[path = "../src/bluetooth.rs"]
+mod bluetooth;
+#[path = "../src/audio.rs"]
+mod audio;
+#[path = "../src/session.rs"]
+mod session;
+#[path = "../src/control.rs"]
+mod control;
+
+use std::cell::RefCell;
+
+use control::{AudioGateway, AudioSession, ProbeGateway, ReceiverControl};
+use diagnostics::PrototypeError;
+use domain::{CompatibilityIssue, DeviceSummary, ProbeReport, SessionState};
+
+#[derive(Debug, Clone)]
+struct FakeProbeGateway {
+    report: Option<ProbeReport>,
+    devices: Vec<DeviceSummary>,
+    compatibility_error: Option<CompatibilityIssue>,
+}
+
+impl ProbeGateway for FakeProbeGateway {
+    fn run_startup_probe(&self) -> Result<(ProbeReport, Vec<DeviceSummary>), PrototypeError> {
+        if let Some(issue) = self.compatibility_error {
+            Err(PrototypeError::Compatibility(issue))
+        } else {
+            Ok((
+                self.report
+                    .clone()
+                    .expect("fake probe needs report when no error is set"),
+                self.devices.clone(),
+            ))
+        }
+    }
+}
+
+fn successful_probe(report: ProbeReport, devices: Vec<DeviceSummary>) -> FakeProbeGateway {
+    FakeProbeGateway {
+        report: Some(report),
+        devices,
+        compatibility_error: None,
+    }
+}
+
+fn failing_probe(issue: CompatibilityIssue) -> FakeProbeGateway {
+    FakeProbeGateway {
+        report: None,
+        devices: Vec::new(),
+        compatibility_error: Some(issue),
+    }
+}
+
+fn paired_pixel() -> DeviceSummary {
+    DeviceSummary {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+        is_paired: true,
+    }
+}
+
+fn ready_report(candidate_count: usize) -> ProbeReport {
+    ProbeReport {
+        state: SessionState::Ready,
+        issues: Vec::new(),
+        bluetooth_available: true,
+        candidate_count,
+    }
+}
+
+fn ready_control_with_device() -> ReceiverControl {
+    let mut control = ReceiverControl::new();
+    let probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    control.refresh_environment(&probe);
+    control
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FakeSessionPoll {
+    Open,
+    Closed,
+    Error,
+}
+
+#[derive(Debug)]
+struct FakeAudioSession {
+    poll: FakeSessionPoll,
+    close_error: Option<&'static str>,
+}
+
+impl AudioSession for FakeAudioSession {
+    fn is_open(&self) -> Result<bool, PrototypeError> {
+        match self.poll {
+            FakeSessionPoll::Open => Ok(true),
+            FakeSessionPoll::Closed => Ok(false),
+            FakeSessionPoll::Error => Err(PrototypeError::WinRt("fake state failure".to_string())),
+        }
+    }
+
+    fn close(self: Box<Self>) -> Result<(), PrototypeError> {
+        if let Some(message) = self.close_error {
+            Err(PrototypeError::WinRt(message.to_string()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+struct FakeAudioGateway {
+    result: RefCell<Result<Box<dyn AudioSession>, PrototypeError>>,
+}
+
+impl FakeAudioGateway {
+    fn succeeds_with(session: FakeAudioSession) -> Self {
+        Self {
+            result: RefCell::new(Ok(Box::new(session))),
+        }
+    }
+
+    fn fails_with(error: PrototypeError) -> Self {
+        Self {
+            result: RefCell::new(Err(error)),
+        }
+    }
+}
+
+impl AudioGateway for FakeAudioGateway {
+    fn open_audio_session(&self, _device_id: &str) -> Result<Box<dyn AudioSession>, PrototypeError> {
+        self.result.replace(Err(PrototypeError::WinRt(
+            "fake audio gateway called more than once".to_string(),
+        )))
+    }
+}
+
+#[test]
+fn receiver_control_initial_view_matches_startup_state() {
+    let control = ReceiverControl::new();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Unsupported);
+    assert_eq!(view.status_text, "Press Refresh Environment to probe support.");
+    assert!(view.probe_report.is_none());
+    assert!(view.devices.is_empty());
+}
+
+#[test]
+fn refresh_environment_syncs_report_devices_and_ready_state() {
+    let mut control = ReceiverControl::new();
+    let probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+
+    control.refresh_environment(&probe);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(view.devices, vec![paired_pixel()]);
+    assert_eq!(view.probe_report, Some(ready_report(1)));
+    assert_eq!(view.status_text, "Probe complete: 1 candidate device(s).");
+}
+
+#[test]
+fn refresh_environment_failure_clears_stale_probe_devices_and_session_state() {
+    let mut control = ReceiverControl::new();
+    let ready_probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    control.refresh_environment(&ready_probe);
+
+    let failing_probe = failing_probe(CompatibilityIssue::BluetoothAdapterMissing);
+    control.refresh_environment(&failing_probe);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Unsupported);
+    assert!(view.devices.is_empty());
+    assert!(view.probe_report.is_none());
+    assert_eq!(
+        view.status_text,
+        "Probe failed: Compatibility issue: No Bluetooth adapter detected."
+    );
+}
+
+#[test]
+fn connect_device_opens_audio_session_and_marks_streaming() {
+    let mut control = ready_control_with_device();
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+
+    control.connect_device("device-1", &audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.status_text, "Streaming from Pixel 9.");
+}
+
+#[test]
+fn connect_device_skips_unknown_device_and_keeps_ready_state() {
+    let mut control = ready_control_with_device();
+    let audio = FakeAudioGateway::fails_with(PrototypeError::WinRt(
+        "audio gateway should not be called".to_string(),
+    ));
+
+    control.connect_device("missing-device", &audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(
+        view.status_text,
+        "Connect skipped for missing-device: session not ready."
+    );
+}
+
+#[test]
+fn connect_device_failure_returns_to_retry_ready_state() {
+    let mut control = ready_control_with_device();
+    let audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+
+    control.connect_device("device-1", &audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(
+        view.status_text,
+        "Connection failed: Compatibility issue: Remote audio connection failed. Re-pair and retry."
+    );
+}
+
+#[test]
+fn poll_active_session_keeps_streaming_when_audio_session_is_open() {
+    let mut control = ready_control_with_device();
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.connect_device("device-1", &audio);
+
+    control.poll_active_session();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.status_text, "Streaming from Pixel 9.");
+}
+
+#[test]
+fn poll_active_session_returns_to_ready_when_audio_session_closes() {
+    let mut control = ready_control_with_device();
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Closed,
+        close_error: None,
+    });
+    control.connect_device("device-1", &audio);
+
+    control.poll_active_session();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(
+        view.status_text,
+        "Audio session ended. Returned to retry-ready state."
+    );
+}
+
+#[test]
+fn poll_active_session_error_returns_to_retry_ready_state() {
+    let mut control = ready_control_with_device();
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Error,
+        close_error: None,
+    });
+    control.connect_device("device-1", &audio);
+
+    control.poll_active_session();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(
+        view.status_text,
+        "Audio session state check failed: WinRT call failed: fake state failure. Returned to retry-ready state."
+    );
+}
+
+#[test]
+fn refresh_environment_closes_previous_session_and_reports_close_warning() {
+    let mut control = ready_control_with_device();
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: Some("fake close failure"),
+    });
+    control.connect_device("device-1", &audio);
+
+    let probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    control.refresh_environment(&probe);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(
+        view.status_text,
+        "Probe complete: 1 candidate device(s). Failed to close previous audio session: WinRT call failed: fake close failure"
+    );
+}
