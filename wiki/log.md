@@ -48,3 +48,12 @@
 - Added `src/control.rs` to own probe, connect, polling, close, and recovery orchestration
 - Reduced `src/app.rs` to rendering and forwarding user actions
 - Added `tests/control_tests.rs` so control-layer lifecycle behavior runs without egui or real WinRT calls
+
+## [2026-05-22] create | Milestone 2 validation runbook
+- Added runbook page: `wiki/runbooks/milestone-2-validation.md`
+- Linked the runbook from `wiki/index.md`
+- Covers retry, disconnect recovery, recent-device memory, tray behavior, and final verification commands
+
+## [2026-05-22] implement | Milestone 2 usable lightweight tool
+- Added stable retry flow, disconnect recovery diagnostics, recent-device memory, and tray-oriented window behavior
+- Verified with `cargo test`, `cargo check`, and executable smoke launch

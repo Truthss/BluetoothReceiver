@@ -12,6 +12,8 @@ mod diagnostics;
 mod domain;
 #[path = "../src/probe.rs"]
 mod probe;
+#[path = "../src/recent.rs"]
+mod recent;
 #[path = "../src/session.rs"]
 mod session;
 
@@ -20,6 +22,7 @@ use std::cell::RefCell;
 use control::{AudioGateway, AudioSession, ProbeGateway, ReceiverControl};
 use diagnostics::PrototypeError;
 use domain::{CompatibilityIssue, DeviceSummary, ProbeReport, SessionState};
+use recent::RecentDevice;
 
 #[derive(Debug, Clone)]
 struct FakeProbeGateway {
@@ -158,12 +161,13 @@ fn receiver_control_initial_view_matches_startup_state() {
     let view = control.view();
 
     assert_eq!(view.state, SessionState::Unsupported);
-    assert_eq!(
-        view.status_text,
-        "Press Refresh Environment to probe support."
-    );
+    assert_eq!(view.status_text, "Press Refresh Environment to probe support.");
+    assert_eq!(view.retry_attempts, 0);
     assert!(view.probe_report.is_none());
     assert!(view.devices.is_empty());
+    assert!(view.diagnostics.is_empty());
+    assert!(view.recent_device_name.is_none());
+    assert!(view.recommended_device_id.is_none());
 }
 
 #[test]
@@ -192,6 +196,73 @@ fn refresh_environment_surfaces_no_compatible_device_state() {
     assert!(view.devices.is_empty());
     assert_eq!(view.probe_report, Some(no_compatible_report()));
     assert_eq!(view.status_text, "Probe complete: 0 candidate device(s).");
+}
+
+#[test]
+fn refresh_marks_recent_device_when_it_is_still_available() {
+    let mut control = ReceiverControl::new();
+    control.remember_recent_device(RecentDevice {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+    });
+
+    let probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    control.refresh_environment(&probe);
+    let view = control.view();
+
+    assert_eq!(view.recent_device_name.as_deref(), Some("Pixel 9"));
+    assert_eq!(view.recommended_device_id.as_deref(), Some("device-1"));
+    assert_eq!(
+        view.status_text,
+        "Probe complete: 1 candidate device(s). Recent device Pixel 9 is ready."
+    );
+}
+
+#[test]
+fn refresh_failure_keeps_recent_device_name_without_recommendation() {
+    let mut control = ReceiverControl::new();
+    control.remember_recent_device(RecentDevice {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+    });
+
+    let failing_probe = failing_probe(CompatibilityIssue::BluetoothAdapterMissing);
+    control.refresh_environment(&failing_probe);
+    let view = control.view();
+
+    assert_eq!(view.recent_device_name.as_deref(), Some("Pixel 9"));
+    assert!(view.recommended_device_id.is_none());
+}
+
+#[test]
+fn refresh_without_paired_recent_device_keeps_name_without_ready_suffix() {
+    let mut control = ReceiverControl::new();
+    control.remember_recent_device(RecentDevice {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+    });
+    let probe = successful_probe(
+        ready_report(2),
+        vec![
+            DeviceSummary {
+                id: "other-device".to_string(),
+                name: "Other Headset".to_string(),
+                is_paired: true,
+            },
+            DeviceSummary {
+                id: "device-1".to_string(),
+                name: "Pixel 9".to_string(),
+                is_paired: false,
+            },
+        ],
+    );
+
+    control.refresh_environment(&probe);
+    let view = control.view();
+
+    assert_eq!(view.recent_device_name.as_deref(), Some("Pixel 9"));
+    assert!(view.recommended_device_id.is_none());
+    assert_eq!(view.status_text, "Probe complete: 2 candidate device(s).");
 }
 
 #[test]
@@ -229,6 +300,42 @@ fn connect_device_opens_audio_session_and_marks_streaming() {
 }
 
 #[test]
+fn connect_success_updates_recent_device_view() {
+    let mut control = ready_control_with_device();
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+
+    control.connect_device("device-1", &audio);
+    let view = control.view();
+
+    assert_eq!(view.recent_device_name.as_deref(), Some("Pixel 9"));
+    assert_eq!(view.recommended_device_id.as_deref(), Some("device-1"));
+}
+
+#[test]
+fn connect_failure_preserves_previously_remembered_recent_device() {
+    let mut control = ReceiverControl::new();
+    control.remember_recent_device(RecentDevice {
+        id: "previous-device".to_string(),
+        name: "Bose QC".to_string(),
+    });
+    let probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    control.refresh_environment(&probe);
+
+    let audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+
+    control.connect_device("device-1", &audio);
+    let view = control.view();
+
+    assert_eq!(view.recent_device_name.as_deref(), Some("Bose QC"));
+    assert!(view.recommended_device_id.is_none());
+}
+
+#[test]
 fn connect_device_skips_unknown_device_and_keeps_ready_state() {
     let mut control = ready_control_with_device();
     let audio = FakeAudioGateway::fails_with(PrototypeError::WinRt(
@@ -259,6 +366,204 @@ fn connect_device_failure_returns_to_retry_ready_state() {
     assert_eq!(
         view.status_text,
         "Connection failed: Compatibility issue: Remote audio connection failed. Re-pair and retry."
+    );
+}
+
+#[test]
+fn retry_last_device_reuses_recent_device_and_marks_attempt_count() {
+    let mut control = ready_control_with_device();
+    let failing_audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+    control.connect_device("device-1", &failing_audio);
+
+    let success_audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.retry_last_device(&success_audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.retry_attempts, 2);
+    assert_eq!(view.status_text, "Retry 2 succeeded. Streaming from Pixel 9.");
+}
+
+#[test]
+fn retry_last_device_stops_after_three_connection_failures() {
+    let mut control = ready_control_with_device();
+
+    for expected_attempt in 1..=3 {
+        let audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+            CompatibilityIssue::ConnectionFailed,
+        ));
+        if expected_attempt == 1 {
+            control.connect_device("device-1", &audio);
+        } else {
+            control.retry_last_device(&audio);
+        }
+        assert_eq!(control.view().retry_attempts, expected_attempt);
+    }
+
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.retry_last_device(&audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(view.retry_attempts, 3);
+    assert_eq!(
+        view.status_text,
+        "Retry paused after 3 failed attempt(s). Remove And Pair Again."
+    );
+}
+
+#[test]
+fn retry_last_device_falls_back_to_recent_device_when_last_attempt_is_absent() {
+    let mut control = ReceiverControl::new();
+    control.remember_recent_device(RecentDevice {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+    });
+    let probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    control.refresh_environment(&probe);
+
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.retry_last_device(&audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.retry_attempts, 1);
+    assert_eq!(view.status_text, "Retry 1 succeeded. Streaming from Pixel 9.");
+}
+
+#[test]
+fn retry_success_resets_failure_budget_for_next_failure() {
+    let mut control = ready_control_with_device();
+
+    let first_failure = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+    control.connect_device("device-1", &first_failure);
+    assert_eq!(control.view().retry_attempts, 1);
+
+    let retry_success = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Closed,
+        close_error: None,
+    });
+    control.retry_last_device(&retry_success);
+    let after_success = control.view();
+    assert_eq!(after_success.retry_attempts, 2);
+    assert_eq!(
+        after_success.status_text,
+        "Retry 2 succeeded. Streaming from Pixel 9."
+    );
+
+    control.poll_active_session();
+    assert_eq!(control.view().state, SessionState::Ready);
+
+    let next_failure = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+    control.connect_device("device-1", &next_failure);
+    let after_new_failure = control.view();
+
+    assert_eq!(after_new_failure.state, SessionState::Ready);
+    assert_eq!(after_new_failure.retry_attempts, 1);
+    assert_eq!(
+        after_new_failure.status_text,
+        "Connection failed: Compatibility issue: Remote audio connection failed. Re-pair and retry."
+    );
+}
+
+#[test]
+fn successful_refresh_clears_stale_failure_diagnostics_when_probe_has_no_issues() {
+    let mut control = ready_control_with_device();
+    let failing_audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+    control.connect_device("device-1", &failing_audio);
+    assert_eq!(control.view().diagnostics.len(), 1);
+
+    let clean_probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    control.refresh_environment(&clean_probe);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert!(view.diagnostics.is_empty());
+}
+
+#[test]
+fn successful_retry_clears_previous_failure_diagnostics() {
+    let mut control = ready_control_with_device();
+    let failing_audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+    control.connect_device("device-1", &failing_audio);
+    assert_eq!(control.view().diagnostics.len(), 1);
+
+    let success_audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.retry_last_device(&success_audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert!(view.diagnostics.is_empty());
+}
+
+#[test]
+fn retry_pause_is_cleared_by_successful_refresh_and_retry_can_proceed() {
+    let mut control = ready_control_with_device();
+
+    for expected_attempt in 1..=3 {
+        let failure = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+            CompatibilityIssue::ConnectionFailed,
+        ));
+        if expected_attempt == 1 {
+            control.connect_device("device-1", &failure);
+        } else {
+            control.retry_last_device(&failure);
+        }
+    }
+
+    let paused_view = control.view();
+    assert_eq!(paused_view.retry_attempts, 3);
+
+    let blocked_success = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.retry_last_device(&blocked_success);
+    assert_eq!(
+        control.view().status_text,
+        "Retry paused after 3 failed attempt(s). Remove And Pair Again."
+    );
+
+    let probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    control.refresh_environment(&probe);
+    let after_refresh = control.view();
+    assert_eq!(after_refresh.state, SessionState::Ready);
+    assert_eq!(after_refresh.retry_attempts, 0);
+
+    let retry_success = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.retry_last_device(&retry_success);
+    let after_retry = control.view();
+
+    assert_eq!(after_retry.state, SessionState::Streaming);
+    assert_eq!(after_retry.retry_attempts, 1);
+    assert_eq!(
+        after_retry.status_text,
+        "Retry 1 succeeded. Streaming from Pixel 9."
     );
 }
 
@@ -317,6 +622,39 @@ fn poll_active_session_error_returns_to_retry_ready_state() {
 }
 
 #[test]
+fn poll_active_session_error_uses_same_connection_failed_diagnostic_as_disconnect() {
+    let mut closed_control = ready_control_with_device();
+    let closed_audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Closed,
+        close_error: None,
+    });
+    closed_control.connect_device("device-1", &closed_audio);
+    closed_control.poll_active_session();
+    let closed_diag = closed_control
+        .view()
+        .diagnostics
+        .into_iter()
+        .next()
+        .expect("closed poll should expose disconnect diagnostic");
+
+    let mut error_control = ready_control_with_device();
+    let error_audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Error,
+        close_error: None,
+    });
+    error_control.connect_device("device-1", &error_audio);
+    error_control.poll_active_session();
+    let error_diag = error_control
+        .view()
+        .diagnostics
+        .into_iter()
+        .next()
+        .expect("error poll should expose disconnect diagnostic");
+
+    assert_eq!(error_diag, closed_diag);
+}
+
+#[test]
 fn disconnect_active_session_closes_audio_session_and_returns_to_ready() {
     let mut control = ready_control_with_device();
     let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
@@ -336,6 +674,24 @@ fn disconnect_active_session_closes_audio_session_and_returns_to_ready() {
 }
 
 #[test]
+fn disconnect_active_session_adds_user_diagnostic_and_keeps_retry_available() {
+    let mut control = ready_control_with_device();
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.connect_device("device-1", &audio);
+
+    control.disconnect_active_session();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(view.diagnostics.len(), 1);
+    assert_eq!(view.diagnostics[0].title, "Connection failed");
+    assert_eq!(view.recommended_device_id.as_deref(), Some("device-1"));
+}
+
+#[test]
 fn disconnect_active_session_close_failure_keeps_streaming_state() {
     let mut control = ready_control_with_device();
     let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
@@ -352,6 +708,24 @@ fn disconnect_active_session_close_failure_keeps_streaming_state() {
         view.status_text,
         "Failed to disconnect audio session: WinRT call failed: fake close failure. Audio session may still be active."
     );
+}
+
+#[test]
+fn probe_issues_are_exposed_as_diagnostic_entries() {
+    let mut control = ReceiverControl::new();
+    let report = ProbeReport {
+        state: SessionState::NoCompatibleDevice,
+        issues: vec![CompatibilityIssue::NoCandidateDevices],
+        bluetooth_available: true,
+        candidate_count: 0,
+    };
+    let probe = successful_probe(report, Vec::new());
+
+    control.refresh_environment(&probe);
+    let view = control.view();
+
+    assert_eq!(view.diagnostics.len(), 1);
+    assert_eq!(view.diagnostics[0].title, "No paired phone was found");
 }
 
 #[test]

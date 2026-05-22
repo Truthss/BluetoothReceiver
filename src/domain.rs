@@ -76,3 +76,110 @@ pub struct ProbeReport {
     pub bluetooth_available: bool,
     pub candidate_count: usize,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectionAttempt {
+    pub consecutive_failures: u8,
+    pub last_issue: Option<CompatibilityIssue>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetryPolicy {
+    pub max_immediate_retries: u8,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            max_immediate_retries: 3,
+        }
+    }
+}
+
+impl RetryPolicy {
+    pub fn decide(self, attempt: ConnectionAttempt) -> RetryDecision {
+        match attempt.last_issue {
+            Some(CompatibilityIssue::WindowsVersionTooOld) => {
+                RetryDecision::Blocked(UserAction::CheckWindowsVersion)
+            }
+            Some(CompatibilityIssue::PortableRuntimeUnsupported) => {
+                RetryDecision::Blocked(UserAction::UsePackagedBuild)
+            }
+            Some(CompatibilityIssue::BluetoothAdapterMissing) => {
+                RetryDecision::Blocked(UserAction::PlugInBluetoothAdapter)
+            }
+            Some(CompatibilityIssue::BluetoothDisabled) => {
+                RetryDecision::AskUserRecovery(UserAction::TurnBluetoothOn)
+            }
+            Some(CompatibilityIssue::NoCandidateDevices) => {
+                RetryDecision::AskUserRecovery(UserAction::OpenWindowsBluetoothSettings)
+            }
+            Some(CompatibilityIssue::ConnectionFailed) | None => {
+                if attempt.consecutive_failures < self.max_immediate_retries {
+                    RetryDecision::RetryNow
+                } else {
+                    RetryDecision::AskUserRecovery(UserAction::RepairDevice)
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetryDecision {
+    RetryNow,
+    AskUserRecovery(UserAction),
+    Blocked(UserAction),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserAction {
+    None,
+    Retry,
+    TurnBluetoothOn,
+    OpenWindowsBluetoothSettings,
+    RepairDevice,
+    CheckWindowsVersion,
+    PlugInBluetoothAdapter,
+    UsePackagedBuild,
+}
+
+impl UserAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "No Action",
+            Self::Retry => "Retry",
+            Self::TurnBluetoothOn => "Turn Bluetooth On",
+            Self::OpenWindowsBluetoothSettings => "Open Windows Bluetooth Settings",
+            Self::RepairDevice => "Remove And Pair Again",
+            Self::CheckWindowsVersion => "Check Windows Version",
+            Self::PlugInBluetoothAdapter => "Plug In Bluetooth Adapter",
+            Self::UsePackagedBuild => "Use Packaged Build",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagnosticSeverity {
+    Info,
+    Warning,
+    Error,
+}
+
+impl DiagnosticSeverity {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Info => "Info",
+            Self::Warning => "Warning",
+            Self::Error => "Error",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagnosticEntry {
+    pub severity: DiagnosticSeverity,
+    pub title: String,
+    pub detail: String,
+    pub action: UserAction,
+}
