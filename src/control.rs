@@ -110,7 +110,10 @@ impl ReceiverControl {
             probe_report: self.probe_report.clone(),
             diagnostics: self.diagnostics.clone(),
             devices: self.devices.clone(),
-            recent_device_name: self.recent_device.as_ref().map(|device| device.name.clone()),
+            recent_device_name: self
+                .recent_device
+                .as_ref()
+                .map(|device| device.name.clone()),
             recommended_device_id,
         }
     }
@@ -230,7 +233,8 @@ impl ReceiverControl {
                     issue_count = report.issues.len(),
                     "environment refresh complete"
                 );
-                self.status_text = format!("Probe complete: {} candidate device(s).", devices.len());
+                self.status_text =
+                    format!("Probe complete: {} candidate device(s).", devices.len());
                 self.consecutive_failures = 0;
                 self.retry_attempts_display = 0;
                 self.last_failed_issue = None;
@@ -255,8 +259,10 @@ impl ReceiverControl {
                         .iter()
                         .any(|device| device.id == recent.id && device.is_paired)
                     {
-                        self.status_text =
-                            format!("{} Recent device {} is ready.", self.status_text, recent.name);
+                        self.status_text = format!(
+                            "{} Recent device {} is ready.",
+                            self.status_text, recent.name
+                        );
                     }
                 }
             }

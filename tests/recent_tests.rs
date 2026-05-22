@@ -1,7 +1,7 @@
-#[path = "../src/domain.rs"]
-mod domain;
 #[path = "../src/diagnostics.rs"]
 mod diagnostics;
+#[path = "../src/domain.rs"]
+mod domain;
 #[path = "../src/recent.rs"]
 mod recent;
 
@@ -40,7 +40,10 @@ fn recent_store_returns_none_when_file_is_missing() {
     let path = temp_recent_path("missing-recent-device");
     let store = RecentDeviceStore::new(path);
 
-    assert_eq!(store.load().expect("missing file should not be fatal"), None);
+    assert_eq!(
+        store.load().expect("missing file should not be fatal"),
+        None
+    );
 }
 
 #[test]
@@ -68,7 +71,10 @@ fn recent_store_ignores_invalid_content() {
     fs::write(&path, "not-enough-fields").expect("fixture write should succeed");
     let store = RecentDeviceStore::new(path.clone());
 
-    assert_eq!(store.load().expect("invalid content should be ignored"), None);
+    assert_eq!(
+        store.load().expect("invalid content should be ignored"),
+        None
+    );
 
     let _ = fs::remove_file(path);
 }
@@ -79,7 +85,10 @@ fn recent_store_ignores_non_utf8_content() {
     fs::write(&path, [0xff, 0xfe, 0xfd]).expect("fixture write should succeed");
     let store = RecentDeviceStore::new(path.clone());
 
-    assert_eq!(store.load().expect("non-utf8 content should be ignored"), None);
+    assert_eq!(
+        store.load().expect("non-utf8 content should be ignored"),
+        None
+    );
 
     let _ = fs::remove_file(path);
 }
@@ -132,7 +141,9 @@ fn portable_default_uses_localappdata_when_present() {
     unsafe { std::env::set_var(key, &custom_base) };
     let store = RecentDeviceStore::portable_default();
 
-    let expected = custom_base.join("BluetoothReceiver").join("recent-device.txt");
+    let expected = custom_base
+        .join("BluetoothReceiver")
+        .join("recent-device.txt");
     assert_eq!(store, RecentDeviceStore::new(expected));
 
     match original {

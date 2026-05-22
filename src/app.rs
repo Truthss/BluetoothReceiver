@@ -4,9 +4,10 @@ use eframe::egui;
 use tracing::info;
 
 use crate::control::{ReceiverControl, ReceiverView, WindowsAudioGateway, WindowsProbeGateway};
-use crate::diagnostics::{PrototypeError, render_diagnostics};
+use crate::diagnostics::PrototypeError;
 use crate::domain::SessionState;
 use crate::recent::RecentDeviceStore;
+use crate::ui::components;
 
 const CJK_FONT_NAME: &str = "windows_cjk";
 const WINDOWS_CJK_FONT_PATHS: &[&str] = &[
@@ -16,7 +17,7 @@ const WINDOWS_CJK_FONT_PATHS: &[&str] = &[
     r"C:\Windows\Fonts\simsun.ttc",
 ];
 
-pub fn install_chinese_font(ctx: &egui::Context) {
+pub fn install_app_fonts(ctx: &egui::Context) {
     let Some(font_data) = WINDOWS_CJK_FONT_PATHS
         .iter()
         .find_map(|path| fs::read(Path::new(path)).ok())
@@ -163,79 +164,33 @@ impl BluetoothReceiverApp {
         );
         self.control.poll_active_session();
 
-        let mut refresh_clicked = false;
-        let mut retry_clicked = false;
-        let mut disconnect_clicked = false;
-        let mut hide_clicked = false;
         let tray_active = self.tray_active();
-
         let view = self.control.view();
-        ui.heading("BluetoothReceiver");
-        ui.label(format!("状态: {}", view.state.label()));
-        ui.label(&view.status_text);
+        let devices = view.devices.clone();
+        let actions = components::render_console(ui, &view, tray_active);
 
-        if let Some(name) = &view.recent_device_name {
-            ui.label(format!("最近设备: {name}"));
-        }
-
-        ui.horizontal(|ui| {
-            refresh_clicked = ui.button("刷新环境").clicked();
-            retry_clicked = ui.button("重试最近设备").clicked();
-            disconnect_clicked = view.state == SessionState::Streaming
-                && ui.button("断开连接").clicked();
-            hide_clicked = tray_active && ui.button("隐藏窗口").clicked();
-        });
-
-        if refresh_clicked {
+        if actions.refresh_clicked {
             self.control.refresh_environment(&self.probe_gateway);
         }
-        if retry_clicked {
+        if actions.retry_clicked {
             self.control.retry_last_device(&self.audio_gateway);
             let updated_view = self.control.view();
             let _ = persist_streaming_recent_device(&updated_view, &self.recent_store);
         }
-        if disconnect_clicked {
+        if actions.disconnect_clicked {
             self.control.disconnect_active_session();
         }
-        if hide_clicked {
+        if actions.hide_clicked {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
-
-        let view = self.control.view();
-        if !view.diagnostics.is_empty() {
-            ui.separator();
-            ui.label("诊断信息:");
-            ui.monospace(render_diagnostics(&view.diagnostics));
-        }
-
-        let devices = view.devices.clone();
-        let recommended_device_id = view.recommended_device_id.clone();
-        let connect_enabled = view.state == SessionState::Ready;
-
-        ui.separator();
-        for device in devices {
-            ui.horizontal(|ui| {
-                let marker = if recommended_device_id.as_deref() == Some(device.id.as_str()) {
-                    "最近使用"
-                } else if device.is_paired {
-                    "已配对"
-                } else {
-                    "未配对"
-                };
-                ui.label(format!("{} ({marker})", device.name));
-
-                if ui
-                    .add_enabled(connect_enabled && device.is_paired, egui::Button::new("连接"))
-                    .clicked()
-                {
-                    self.control.connect_device(&device.id, &self.audio_gateway);
-                    let updated_view = self.control.view();
-                    let _ = persist_streaming_recent_device(&updated_view, &self.recent_store);
-                    ui.ctx().request_repaint();
-                    return;
-                }
-            });
+        if let Some(index) = actions.connect_device_index {
+            if let Some(device) = devices.get(index) {
+                self.control.connect_device(&device.id, &self.audio_gateway);
+                let updated_view = self.control.view();
+                let _ = persist_streaming_recent_device(&updated_view, &self.recent_store);
+                ui.ctx().request_repaint();
+            }
         }
     }
 }
@@ -394,6 +349,9 @@ mod tests {
             .expect("non-streaming view should not error");
 
         assert!(!persisted);
-        assert_eq!(store.load().expect("missing file should not be fatal"), None);
+        assert_eq!(
+            store.load().expect("missing file should not be fatal"),
+            None
+        );
     }
 }

@@ -18,6 +18,7 @@
 
 - [[runbooks/milestone-1-validation|Milestone 1 Validation]]
 - [[runbooks/milestone-2-validation|Milestone 2 Validation]]
+- [[runbooks/vercel-style-ui-validation|Vercel-Style UI Validation]]
 
 ## Queries
 

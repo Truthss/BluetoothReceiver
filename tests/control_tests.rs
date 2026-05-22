@@ -161,7 +161,10 @@ fn receiver_control_initial_view_matches_startup_state() {
     let view = control.view();
 
     assert_eq!(view.state, SessionState::Unsupported);
-    assert_eq!(view.status_text, "Press Refresh Environment to probe support.");
+    assert_eq!(
+        view.status_text,
+        "Press Refresh Environment to probe support."
+    );
     assert_eq!(view.retry_attempts, 0);
     assert!(view.probe_report.is_none());
     assert!(view.devices.is_empty());
@@ -386,7 +389,10 @@ fn retry_last_device_reuses_recent_device_and_marks_attempt_count() {
 
     assert_eq!(view.state, SessionState::Streaming);
     assert_eq!(view.retry_attempts, 2);
-    assert_eq!(view.status_text, "Retry 2 succeeded. Streaming from Pixel 9.");
+    assert_eq!(
+        view.status_text,
+        "Retry 2 succeeded. Streaming from Pixel 9."
+    );
 }
 
 #[test]
@@ -439,7 +445,10 @@ fn retry_last_device_falls_back_to_recent_device_when_last_attempt_is_absent() {
 
     assert_eq!(view.state, SessionState::Streaming);
     assert_eq!(view.retry_attempts, 1);
-    assert_eq!(view.status_text, "Retry 1 succeeded. Streaming from Pixel 9.");
+    assert_eq!(
+        view.status_text,
+        "Retry 1 succeeded. Streaming from Pixel 9."
+    );
 }
 
 #[test]
@@ -480,7 +489,10 @@ fn retry_last_device_prefers_remembered_recent_device_over_failed_manual_attempt
 
     assert_eq!(view.state, SessionState::Streaming);
     assert_eq!(view.recent_device_name.as_deref(), Some("Pixel 9"));
-    assert_eq!(view.status_text, "Retry 2 succeeded. Streaming from Pixel 9.");
+    assert_eq!(
+        view.status_text,
+        "Retry 2 succeeded. Streaming from Pixel 9."
+    );
 }
 
 #[test]

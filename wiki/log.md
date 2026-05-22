@@ -57,3 +57,7 @@
 ## [2026-05-22] implement | Milestone 2 usable lightweight tool
 - Added stable retry flow, disconnect recovery diagnostics, recent-device memory, and tray-oriented window behavior
 - Verified with `cargo test`, `cargo check`, and executable smoke launch
+
+## [2026-05-22] plan | Vercel-style utility console UI
+- Added validation runbook for the pure Rust egui console redesign.
+- Validation covers static checks, visual smoke, action behavior, diagnostics, and tray regression.

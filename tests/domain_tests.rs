@@ -1,21 +1,44 @@
 #![allow(dead_code)]
 
+#[path = "../src/audio.rs"]
+mod audio;
+#[path = "../src/bluetooth.rs"]
+mod bluetooth;
+#[path = "../src/control.rs"]
+mod control;
 #[path = "../src/diagnostics.rs"]
 mod diagnostics;
 #[path = "../src/domain.rs"]
 mod domain;
+#[path = "../src/probe.rs"]
+mod probe;
+#[path = "../src/recent.rs"]
+mod recent;
+#[path = "../src/session.rs"]
+mod session;
+#[path = "../src/ui.rs"]
+mod ui;
 
 use diagnostics::{PrototypeError, diagnostic_for_issue, render_diagnostics, render_issue_list};
 use domain::{
     CompatibilityIssue, ConnectionAttempt, DiagnosticEntry, DiagnosticSeverity, RetryDecision,
     RetryPolicy, SessionState, UserAction,
 };
+use ui::components::{ActionSet, state_accent_token_name};
+use ui::copy::{device_marker_label, primary_action_label, state_tone_label};
+use ui::theme::UiTheme;
 
 #[test]
 fn session_state_labels_are_stable() {
     assert_eq!(SessionState::Unsupported.label(), "Unsupported");
-    assert_eq!(SessionState::BluetoothDisabled.label(), "Bluetooth Disabled");
-    assert_eq!(SessionState::NoCompatibleDevice.label(), "No Compatible Device");
+    assert_eq!(
+        SessionState::BluetoothDisabled.label(),
+        "Bluetooth Disabled"
+    );
+    assert_eq!(
+        SessionState::NoCompatibleDevice.label(),
+        "No Compatible Device"
+    );
     assert_eq!(SessionState::Ready.label(), "Ready");
     assert_eq!(SessionState::Connecting.label(), "Connecting");
     assert_eq!(SessionState::Streaming.label(), "Streaming");
@@ -230,7 +253,10 @@ fn diagnostic_labels_are_stable_for_all_severities_and_actions() {
         "Open Windows Bluetooth Settings"
     );
     assert_eq!(UserAction::RepairDevice.label(), "Remove And Pair Again");
-    assert_eq!(UserAction::CheckWindowsVersion.label(), "Check Windows Version");
+    assert_eq!(
+        UserAction::CheckWindowsVersion.label(),
+        "Check Windows Version"
+    );
     assert_eq!(
         UserAction::PlugInBluetoothAdapter.label(),
         "Plug In Bluetooth Adapter"
@@ -277,9 +303,8 @@ fn diagnostic_for_issue_maps_all_compatibility_issues_with_exact_contract() {
             DiagnosticEntry {
                 severity: DiagnosticSeverity::Warning,
                 title: "No paired phone was found".to_string(),
-                detail:
-                    "Pair the Android phone in Windows Bluetooth settings, then refresh."
-                        .to_string(),
+                detail: "Pair the Android phone in Windows Bluetooth settings, then refresh."
+                    .to_string(),
                 action: UserAction::OpenWindowsBluetoothSettings,
             },
         ),
@@ -288,9 +313,8 @@ fn diagnostic_for_issue_maps_all_compatibility_issues_with_exact_contract() {
             DiagnosticEntry {
                 severity: DiagnosticSeverity::Error,
                 title: "Portable mode cannot access the required Windows API".to_string(),
-                detail:
-                    "This PC requires a packaged build or a reduced receiving-assistant mode."
-                        .to_string(),
+                detail: "This PC requires a packaged build or a reduced receiving-assistant mode."
+                    .to_string(),
                 action: UserAction::UsePackagedBuild,
             },
         ),
@@ -324,4 +348,99 @@ fn rendered_diagnostics_are_readable_without_debug_names() {
         rendered,
         "[Warning] Bluetooth is turned off\nTurn Bluetooth on in Windows settings, then refresh the device list.\nAction: Turn Bluetooth On\n\n[Warning] Connection failed\nRemove the phone from Windows Bluetooth settings, pair it again, then retry.\nAction: Remove And Pair Again"
     );
+}
+
+#[test]
+fn ui_copy_maps_session_state_to_stable_tone_labels() {
+    assert_eq!(state_tone_label(SessionState::Unsupported), "Blocked");
+    assert_eq!(
+        state_tone_label(SessionState::BluetoothDisabled),
+        "Action needed"
+    );
+    assert_eq!(
+        state_tone_label(SessionState::NoCompatibleDevice),
+        "Action needed"
+    );
+    assert_eq!(state_tone_label(SessionState::Ready), "Ready");
+    assert_eq!(state_tone_label(SessionState::Connecting), "Connecting");
+    assert_eq!(state_tone_label(SessionState::Streaming), "Live");
+    assert_eq!(
+        state_tone_label(SessionState::RecoverableError),
+        "Recoverable"
+    );
+    assert_eq!(state_tone_label(SessionState::TerminalError), "Blocked");
+}
+
+#[test]
+fn ui_copy_uses_readable_device_marker_labels() {
+    assert_eq!(device_marker_label(true, true), "Recent");
+    assert_eq!(device_marker_label(false, true), "Paired");
+    assert_eq!(device_marker_label(false, false), "Not paired");
+}
+
+#[test]
+fn ui_copy_uses_current_primary_action_labels() {
+    assert_eq!(primary_action_label(SessionState::Ready), "Refresh");
+    assert_eq!(primary_action_label(SessionState::Streaming), "Disconnect");
+    assert_eq!(
+        primary_action_label(SessionState::RecoverableError),
+        "Retry"
+    );
+}
+
+#[test]
+fn ui_theme_matches_design_surface_tokens() {
+    let theme = UiTheme::vercel_console();
+
+    assert_eq!(theme.ink.to_hex(), "#171717");
+    assert_eq!(theme.canvas.to_hex(), "#ffffff");
+    assert_eq!(theme.canvas_soft.to_hex(), "#fafafa");
+    assert_eq!(theme.hairline.to_hex(), "#ebebeb");
+    assert_eq!(theme.body.to_hex(), "#4d4d4d");
+    assert_eq!(theme.mute.to_hex(), "#888888");
+}
+
+#[test]
+fn ui_theme_uses_design_gradient_stops() {
+    let theme = UiTheme::vercel_console();
+
+    assert_eq!(theme.gradient_develop_start.to_hex(), "#007cf0");
+    assert_eq!(theme.gradient_develop_end.to_hex(), "#00dfd8");
+    assert_eq!(theme.gradient_preview_start.to_hex(), "#7928ca");
+    assert_eq!(theme.gradient_preview_end.to_hex(), "#ff0080");
+    assert_eq!(theme.gradient_ship_start.to_hex(), "#ff4d4d");
+    assert_eq!(theme.gradient_ship_end.to_hex(), "#f9cb28");
+}
+
+#[test]
+fn ui_component_action_set_tracks_enabled_controls() {
+    assert_eq!(
+        ActionSet::for_state(SessionState::Ready, true),
+        ActionSet {
+            refresh_enabled: true,
+            retry_enabled: true,
+            disconnect_enabled: false,
+            hide_enabled: true,
+        }
+    );
+    assert_eq!(
+        ActionSet::for_state(SessionState::Streaming, false),
+        ActionSet {
+            refresh_enabled: true,
+            retry_enabled: true,
+            disconnect_enabled: true,
+            hide_enabled: false,
+        }
+    );
+}
+
+#[test]
+fn ui_component_state_accent_names_are_stable() {
+    assert_eq!(state_accent_token_name(SessionState::Ready), "link");
+    assert_eq!(state_accent_token_name(SessionState::Streaming), "success");
+    assert_eq!(
+        state_accent_token_name(SessionState::BluetoothDisabled),
+        "warning"
+    );
+    assert_eq!(state_accent_token_name(SessionState::Unsupported), "error");
 }

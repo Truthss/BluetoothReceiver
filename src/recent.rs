@@ -59,11 +59,14 @@ impl RecentDeviceStore {
     pub fn save(&self, device: &DeviceSummary) -> Result<(), PrototypeError> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent).map_err(|err| {
-                PrototypeError::Io(format!("RecentDeviceStore::save create_dir_all failed: {err}"))
+                PrototypeError::Io(format!(
+                    "RecentDeviceStore::save create_dir_all failed: {err}"
+                ))
             })?;
         }
 
-        fs::write(&self.path, format!("{}\n{}\n", device.id, device.name))
-            .map_err(|err| PrototypeError::Io(format!("RecentDeviceStore::save write failed: {err}")))
+        fs::write(&self.path, format!("{}\n{}\n", device.id, device.name)).map_err(|err| {
+            PrototypeError::Io(format!("RecentDeviceStore::save write failed: {err}"))
+        })
     }
 }

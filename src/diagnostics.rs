@@ -2,9 +2,7 @@ use std::sync::OnceLock;
 
 use tracing_subscriber::EnvFilter;
 
-use crate::domain::{
-    CompatibilityIssue, DiagnosticEntry, DiagnosticSeverity, UserAction,
-};
+use crate::domain::{CompatibilityIssue, DiagnosticEntry, DiagnosticSeverity, UserAction};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PrototypeError {
@@ -72,17 +70,15 @@ pub fn diagnostic_for_issue(issue: CompatibilityIssue) -> DiagnosticEntry {
         CompatibilityIssue::PortableRuntimeUnsupported => DiagnosticEntry {
             severity: DiagnosticSeverity::Error,
             title: "Portable mode cannot access the required Windows API".to_string(),
-            detail:
-                "This PC requires a packaged build or a reduced receiving-assistant mode."
-                    .to_string(),
+            detail: "This PC requires a packaged build or a reduced receiving-assistant mode."
+                .to_string(),
             action: UserAction::UsePackagedBuild,
         },
         CompatibilityIssue::ConnectionFailed => DiagnosticEntry {
             severity: DiagnosticSeverity::Warning,
             title: "Connection failed".to_string(),
-            detail:
-                "Remove the phone from Windows Bluetooth settings, pair it again, then retry."
-                    .to_string(),
+            detail: "Remove the phone from Windows Bluetooth settings, pair it again, then retry."
+                .to_string(),
             action: UserAction::RepairDevice,
         },
     }
