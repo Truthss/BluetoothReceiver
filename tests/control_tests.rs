@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 #[path = "../src/audio.rs"]
 mod audio;
 #[path = "../src/bluetooth.rs"]
@@ -112,7 +114,7 @@ impl AudioSession for FakeAudioSession {
         }
     }
 
-    fn close(self: Box<Self>) -> Result<(), PrototypeError> {
+    fn close(&mut self) -> Result<(), PrototypeError> {
         if let Some(message) = self.close_error {
             Err(PrototypeError::WinRt(message.to_string()))
         } else {
@@ -315,7 +317,45 @@ fn poll_active_session_error_returns_to_retry_ready_state() {
 }
 
 #[test]
-fn refresh_environment_closes_previous_session_and_reports_close_warning() {
+fn disconnect_active_session_closes_audio_session_and_returns_to_ready() {
+    let mut control = ready_control_with_device();
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.connect_device("device-1", &audio);
+
+    control.disconnect_active_session();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(
+        view.status_text,
+        "Audio session disconnected. Returned to retry-ready state."
+    );
+}
+
+#[test]
+fn disconnect_active_session_close_failure_keeps_streaming_state() {
+    let mut control = ready_control_with_device();
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: Some("fake close failure"),
+    });
+    control.connect_device("device-1", &audio);
+
+    control.disconnect_active_session();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(
+        view.status_text,
+        "Failed to disconnect audio session: WinRT call failed: fake close failure. Audio session may still be active."
+    );
+}
+
+#[test]
+fn refresh_environment_close_failure_keeps_existing_streaming_session() {
     let mut control = ready_control_with_device();
     let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
         poll: FakeSessionPoll::Open,
@@ -327,9 +367,9 @@ fn refresh_environment_closes_previous_session_and_reports_close_warning() {
     control.refresh_environment(&probe);
     let view = control.view();
 
-    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(view.state, SessionState::Streaming);
     assert_eq!(
         view.status_text,
-        "Probe complete: 1 candidate device(s). Failed to close previous audio session: WinRT call failed: fake close failure"
+        "Refresh skipped: failed to close active audio session: WinRT call failed: fake close failure. Audio session may still be active."
     );
 }

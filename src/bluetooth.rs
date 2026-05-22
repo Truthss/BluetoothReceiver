@@ -1,4 +1,6 @@
-use windows::Devices::Bluetooth::BluetoothAdapter;
+use std::collections::HashSet;
+
+use windows::Devices::Bluetooth::{BluetoothAdapter, BluetoothDevice};
 use windows::Devices::Enumeration::DeviceInformation;
 use windows::Devices::Radios::RadioState;
 use windows::Media::Audio::AudioPlaybackConnection;
@@ -67,17 +69,81 @@ pub fn query_bluetooth_availability() -> Result<BluetoothAvailability, Prototype
     })
 }
 
-fn audio_candidate_summary(id: String, name: String) -> DeviceSummary {
+fn extract_address_after_marker(device_id: &str, marker: &str) -> Option<String> {
+    let normalized = device_id.to_ascii_uppercase();
+    for (offset, _) in normalized.match_indices(marker) {
+        let start = offset + marker.len();
+        let Some(candidate) = normalized.get(start..start + 12) else {
+            continue;
+        };
+
+        if candidate.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            return Some(candidate.to_string());
+        }
+    }
+
+    None
+}
+
+fn extract_colon_separated_address(device_id: &str) -> Option<String> {
+    let normalized = device_id.to_ascii_uppercase();
+    let candidate = normalized.rsplit('-').next()?;
+    let compact = candidate.replace(':', "");
+
+    if compact.len() == 12 && compact.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        Some(compact)
+    } else {
+        None
+    }
+}
+
+fn extract_bluetooth_address(device_id: &str) -> Option<String> {
+    extract_address_after_marker(device_id, "DEV_")
+        .or_else(|| extract_address_after_marker(device_id, "&"))
+        .or_else(|| extract_colon_separated_address(device_id))
+}
+
+fn collect_paired_bluetooth_addresses() -> Result<HashSet<String>, PrototypeError> {
+    let selector = BluetoothDevice::GetDeviceSelectorFromPairingState(true).map_err(|err| {
+        PrototypeError::WinRt(format!(
+            "BluetoothDevice::GetDeviceSelectorFromPairingState failed: {err}"
+        ))
+    })?;
+    let device_operation = DeviceInformation::FindAllAsyncAqsFilter(&selector).map_err(|err| {
+        PrototypeError::WinRt(format!(
+            "DeviceInformation::FindAllAsyncAqsFilter for paired Bluetooth devices failed: {err}"
+        ))
+    })?;
+    let devices = pollster::block_on(device_operation).map_err(|err| {
+        PrototypeError::WinRt(format!(
+            "DeviceInformation::FindAllAsyncAqsFilter for paired Bluetooth devices failed: {err}"
+        ))
+    })?;
+
+    let mut addresses = HashSet::new();
+    for device in &devices {
+        let device_id = device
+            .Id()
+            .map_err(|err| PrototypeError::WinRt(format!("DeviceInformation::Id failed: {err}")))?
+            .to_string();
+        if let Some(address) = extract_bluetooth_address(&device_id) {
+            addresses.insert(address);
+        }
+    }
+
+    Ok(addresses)
+}
+
+fn audio_candidate_summary(id: String, name: String, is_paired: bool) -> DeviceSummary {
     DeviceSummary {
         id,
         name,
-        // AudioPlaybackConnection returns enabled A2DP sink interfaces. Interface-level
-        // Pairing can be false even when the parent Bluetooth device is paired.
-        is_paired: true,
+        is_paired,
     }
 }
 
 pub fn discover_audio_candidates() -> Result<Vec<DeviceSummary>, PrototypeError> {
+    let paired_addresses = collect_paired_bluetooth_addresses()?;
     let selector = AudioPlaybackConnection::GetDeviceSelector().map_err(|err| {
         PrototypeError::WinRt(format!(
             "AudioPlaybackConnection::GetDeviceSelector failed: {err}"
@@ -104,8 +170,14 @@ pub fn discover_audio_candidates() -> Result<Vec<DeviceSummary>, PrototypeError>
             .Id()
             .map_err(|err| PrototypeError::WinRt(format!("DeviceInformation::Id failed: {err}")))?
             .to_string();
+        let is_paired = extract_bluetooth_address(&id)
+            .as_ref()
+            .is_some_and(|address| paired_addresses.contains(address));
+        let candidate = audio_candidate_summary(id, name.to_string(), is_paired);
 
-        results.push(audio_candidate_summary(id, name.to_string()));
+        if candidate.is_paired {
+            results.push(candidate);
+        }
     }
 
     Ok(results)
@@ -118,8 +190,8 @@ pub fn audio_playback_api_available() -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        BluetoothAvailability, PrototypeError, audio_candidate_summary, map_default_adapter_error,
-        radio_state_is_enabled,
+        BluetoothAvailability, PrototypeError, audio_candidate_summary, extract_bluetooth_address,
+        map_default_adapter_error, radio_state_is_enabled,
     };
     use windows::Devices::Radios::RadioState;
     use windows::core::{Error as WinError, HRESULT};
@@ -161,10 +233,31 @@ mod tests {
 
     #[test]
     fn audio_selector_candidate_is_connectable_even_when_interface_pairing_is_false() {
-        let candidate = audio_candidate_summary("device-id".to_string(), "Redmi K70E".to_string());
+        let candidate =
+            audio_candidate_summary("device-id".to_string(), "Redmi K70E".to_string(), false);
 
         assert_eq!(candidate.id, "device-id");
         assert_eq!(candidate.name, "Redmi K70E");
-        assert!(candidate.is_paired);
+        assert!(!candidate.is_paired);
+    }
+
+    #[test]
+    fn extract_bluetooth_address_matches_audio_endpoint_and_parent_device_ids() {
+        let endpoint_id = r"\\?\BTHENUM#{0000110a-0000-1000-8000-00805f9b34fb}_VID&0001038f_PID&0000#7&2dfde506&1&68C44C03F787_C00000000#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\SNK";
+        let parent_id = r"BTHENUM\DEV_68C44C03F787\7&2DFDE506&1&BLUETOOTHDEVICE_68C44C03F787";
+        let selector_id = "Bluetooth#Bluetootha4:fc:77:75:d6:d4-68:c4:4c:03:f7:87";
+
+        assert_eq!(
+            extract_bluetooth_address(endpoint_id).as_deref(),
+            Some("68C44C03F787")
+        );
+        assert_eq!(
+            extract_bluetooth_address(parent_id).as_deref(),
+            Some("68C44C03F787")
+        );
+        assert_eq!(
+            extract_bluetooth_address(selector_id).as_deref(),
+            Some("68C44C03F787")
+        );
     }
 }

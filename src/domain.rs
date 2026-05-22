@@ -8,7 +8,9 @@ pub enum SessionState {
     Ready,
     Connecting,
     Streaming,
+    #[allow(dead_code)]
     RecoverableError,
+    #[allow(dead_code)]
     TerminalError,
 }
 
@@ -73,15 +75,4 @@ pub struct ProbeReport {
     pub issues: Vec<CompatibilityIssue>,
     pub bluetooth_available: bool,
     pub candidate_count: usize,
-}
-
-impl ProbeReport {
-    pub fn unsupported(issues: Vec<CompatibilityIssue>) -> Self {
-        Self {
-            state: SessionState::Unsupported,
-            issues,
-            bluetooth_available: false,
-            candidate_count: 0,
-        }
-    }
 }

@@ -28,6 +28,8 @@ impl PrototypeSession {
         self.state
     }
 
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub fn set_ready_devices(&mut self, devices: Vec<DeviceSummary>) {
         self.devices = devices;
         self.state = self.fallback_state_from_devices();

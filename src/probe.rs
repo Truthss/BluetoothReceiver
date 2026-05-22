@@ -1,3 +1,4 @@
+use tracing::info;
 use windows::System::Profile::AnalyticsInfo;
 
 use crate::bluetooth::{
@@ -121,6 +122,17 @@ pub fn run_startup_probe() -> Result<(ProbeReport, Vec<DeviceSummary>), Prototyp
         audio_api_available,
         candidate_count,
     });
+
+    info!(
+        windows_build_supported,
+        bluetooth_adapter_present = bluetooth.adapter_present,
+        bluetooth_enabled = bluetooth.bluetooth_enabled,
+        audio_api_available,
+        candidate_count,
+        state = report.state.label(),
+        issue_count = report.issues.len(),
+        "startup probe evaluated"
+    );
 
     Ok((report, devices))
 }

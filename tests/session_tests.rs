@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 #[path = "../src/bluetooth.rs"]
 mod bluetooth;
 #[path = "../src/diagnostics.rs"]

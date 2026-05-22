@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 #[path = "../src/diagnostics.rs"]
 mod diagnostics;
 #[path = "../src/domain.rs"]
