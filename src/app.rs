@@ -3,8 +3,8 @@ use std::{fs, path::Path, sync::Arc};
 use eframe::egui;
 use tracing::info;
 
-use crate::control::{ReceiverControl, WindowsAudioGateway, WindowsProbeGateway};
-use crate::diagnostics::render_diagnostics;
+use crate::control::{ReceiverControl, ReceiverView, WindowsAudioGateway, WindowsProbeGateway};
+use crate::diagnostics::{PrototypeError, render_diagnostics};
 use crate::domain::SessionState;
 use crate::recent::RecentDeviceStore;
 
@@ -53,6 +53,29 @@ pub struct BluetoothReceiverApp {
     quit_requested: bool,
 }
 
+fn should_hide_to_tray(close_requested: bool, tray_active: bool, quit_requested: bool) -> bool {
+    close_requested && tray_active && !quit_requested
+}
+
+fn persist_streaming_recent_device(
+    view: &ReceiverView,
+    recent_store: &RecentDeviceStore,
+) -> Result<bool, PrototypeError> {
+    if view.state != SessionState::Streaming {
+        return Ok(false);
+    }
+
+    let Some(device_id) = view.recommended_device_id.as_deref() else {
+        return Ok(false);
+    };
+    let Some(device) = view.devices.iter().find(|device| device.id == device_id) else {
+        return Ok(false);
+    };
+
+    recent_store.save(device)?;
+    Ok(true)
+}
+
 impl BluetoothReceiverApp {
     pub fn new(
         tray_receiver: Option<std::sync::mpsc::Receiver<crate::tray::TrayCommand>>,
@@ -74,6 +97,18 @@ impl BluetoothReceiverApp {
             _tray_runtime: tray_runtime,
             startup_refresh_pending: true,
             quit_requested: false,
+        }
+    }
+
+    fn tray_active(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            self.tray_receiver.is_some() && self._tray_runtime.is_some()
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            false
         }
     }
 }
@@ -132,6 +167,7 @@ impl BluetoothReceiverApp {
         let mut retry_clicked = false;
         let mut disconnect_clicked = false;
         let mut hide_clicked = false;
+        let tray_active = self.tray_active();
 
         let view = self.control.view();
         ui.heading("BluetoothReceiver");
@@ -147,7 +183,7 @@ impl BluetoothReceiverApp {
             retry_clicked = ui.button("重试最近设备").clicked();
             disconnect_clicked = view.state == SessionState::Streaming
                 && ui.button("断开连接").clicked();
-            hide_clicked = ui.button("隐藏窗口").clicked();
+            hide_clicked = tray_active && ui.button("隐藏窗口").clicked();
         });
 
         if refresh_clicked {
@@ -155,6 +191,8 @@ impl BluetoothReceiverApp {
         }
         if retry_clicked {
             self.control.retry_last_device(&self.audio_gateway);
+            let updated_view = self.control.view();
+            let _ = persist_streaming_recent_device(&updated_view, &self.recent_store);
         }
         if disconnect_clicked {
             self.control.disconnect_active_session();
@@ -191,12 +229,9 @@ impl BluetoothReceiverApp {
                     .add_enabled(connect_enabled && device.is_paired, egui::Button::new("连接"))
                     .clicked()
                 {
-                    let pre_connect_recommended =
-                        recommended_device_id.as_deref() == Some(device.id.as_str());
                     self.control.connect_device(&device.id, &self.audio_gateway);
-                    if pre_connect_recommended || self.control.view().state == SessionState::Streaming {
-                        let _ = self.recent_store.save(&device);
-                    }
+                    let updated_view = self.control.view();
+                    let _ = persist_streaming_recent_device(&updated_view, &self.recent_store);
                     ui.ctx().request_repaint();
                     return;
                 }
@@ -219,7 +254,8 @@ impl eframe::App for BluetoothReceiverApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.drain_tray_commands(&ctx);
-        if ctx.input(|input| input.viewport().close_requested()) && !self.quit_requested {
+        let close_requested = ctx.input(|input| input.viewport().close_requested());
+        if should_hide_to_tray(close_requested, self.tray_active(), self.quit_requested) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             return;
@@ -233,10 +269,14 @@ impl eframe::App for BluetoothReceiverApp {
 
 #[cfg(test)]
 mod tests {
-    use super::run_startup_refresh_once;
+    use super::{persist_streaming_recent_device, run_startup_refresh_once, should_hide_to_tray};
     use crate::control::{ProbeGateway, ReceiverControl};
     use crate::diagnostics::PrototypeError;
     use crate::domain::{DeviceSummary, ProbeReport, SessionState};
+    use crate::recent::{RecentDevice, RecentDeviceStore};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[derive(Clone)]
     struct FakeProbeGateway {
@@ -250,6 +290,14 @@ mod tests {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok((self.report.clone(), self.devices.clone()))
         }
+    }
+
+    fn temp_recent_path(name: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after unix epoch")
+            .as_nanos();
+        std::env::temp_dir().join(format!("{name}-{unique}.txt"))
     }
 
     #[test]
@@ -278,5 +326,74 @@ mod tests {
         assert!(!pending);
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(control.view().state, SessionState::Ready);
+    }
+
+    #[test]
+    fn close_request_hides_to_tray_only_when_tray_is_active() {
+        assert!(should_hide_to_tray(true, true, false));
+        assert!(!should_hide_to_tray(true, false, false));
+        assert!(!should_hide_to_tray(true, true, true));
+        assert!(!should_hide_to_tray(false, true, false));
+    }
+
+    #[test]
+    fn persist_streaming_recent_device_saves_connected_device() {
+        let path = temp_recent_path("app-recent-device");
+        let store = RecentDeviceStore::new(path.clone());
+        let view = crate::control::ReceiverView {
+            state: SessionState::Streaming,
+            status_text: "Streaming from Pixel 9.".to_string(),
+            retry_attempts: 1,
+            probe_report: None,
+            diagnostics: Vec::new(),
+            devices: vec![DeviceSummary {
+                id: "device-1".to_string(),
+                name: "Pixel 9".to_string(),
+                is_paired: true,
+            }],
+            recent_device_name: Some("Pixel 9".to_string()),
+            recommended_device_id: Some("device-1".to_string()),
+        };
+
+        let persisted = persist_streaming_recent_device(&view, &store)
+            .expect("persist should succeed for active streaming device");
+        let loaded = store.load().expect("saved recent device should load");
+
+        assert!(persisted);
+        assert_eq!(
+            loaded,
+            Some(RecentDevice {
+                id: "device-1".to_string(),
+                name: "Pixel 9".to_string(),
+            })
+        );
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn persist_streaming_recent_device_skips_non_streaming_views() {
+        let path = temp_recent_path("app-recent-device-skipped");
+        let store = RecentDeviceStore::new(path.clone());
+        let view = crate::control::ReceiverView {
+            state: SessionState::Ready,
+            status_text: "Ready".to_string(),
+            retry_attempts: 0,
+            probe_report: None,
+            diagnostics: Vec::new(),
+            devices: vec![DeviceSummary {
+                id: "device-1".to_string(),
+                name: "Pixel 9".to_string(),
+                is_paired: true,
+            }],
+            recent_device_name: Some("Pixel 9".to_string()),
+            recommended_device_id: Some("device-1".to_string()),
+        };
+
+        let persisted = persist_streaming_recent_device(&view, &store)
+            .expect("non-streaming view should not error");
+
+        assert!(!persisted);
+        assert_eq!(store.load().expect("missing file should not be fatal"), None);
     }
 }

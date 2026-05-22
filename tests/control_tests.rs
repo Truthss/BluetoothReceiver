@@ -443,6 +443,47 @@ fn retry_last_device_falls_back_to_recent_device_when_last_attempt_is_absent() {
 }
 
 #[test]
+fn retry_last_device_prefers_remembered_recent_device_over_failed_manual_attempt() {
+    let mut control = ReceiverControl::new();
+    control.remember_recent_device(RecentDevice {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+    });
+    let probe = successful_probe(
+        ready_report(2),
+        vec![
+            paired_pixel(),
+            DeviceSummary {
+                id: "device-2".to_string(),
+                name: "Galaxy S24".to_string(),
+                is_paired: true,
+            },
+        ],
+    );
+    control.refresh_environment(&probe);
+
+    let failed_manual_attempt = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+    control.connect_device("device-2", &failed_manual_attempt);
+    assert_eq!(
+        control.view().status_text,
+        "Connection failed: Compatibility issue: Remote audio connection failed. Re-pair and retry."
+    );
+
+    let retry_success = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    control.retry_last_device(&retry_success);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.recent_device_name.as_deref(), Some("Pixel 9"));
+    assert_eq!(view.status_text, "Retry 2 succeeded. Streaming from Pixel 9.");
+}
+
+#[test]
 fn retry_success_resets_failure_budget_for_next_failure() {
     let mut control = ready_control_with_device();
 

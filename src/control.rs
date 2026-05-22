@@ -283,9 +283,10 @@ impl ReceiverControl {
 
     pub fn retry_last_device<A: AudioGateway>(&mut self, audio_gateway: &A) {
         let Some(device_id) = self
-            .last_attempt_device_id
-            .clone()
-            .or_else(|| self.recent_device.as_ref().map(|recent| recent.id.clone()))
+            .recent_device
+            .as_ref()
+            .map(|recent| recent.id.clone())
+            .or_else(|| self.last_attempt_device_id.clone())
         else {
             self.status_text = "Retry skipped: no previous device is available.".to_string();
             return;
