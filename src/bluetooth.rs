@@ -49,12 +49,13 @@ pub fn query_bluetooth_availability() -> Result<BluetoothAvailability, Prototype
     };
 
     let radio_operation = adapter.GetRadioAsync().map_err(|err| {
+        PrototypeError::WinRt(format!("BluetoothAdapter::GetRadioAsync failed: {err}"))
+    })?;
+    let radio = pollster::block_on(radio_operation).map_err(|err| {
         PrototypeError::WinRt(format!(
-            "BluetoothAdapter::GetRadioAsync failed: {err}"
+            "BluetoothAdapter::GetRadioAsync await failed: {err}"
         ))
     })?;
-    let radio = pollster::block_on(radio_operation)
-        .map_err(|err| PrototypeError::WinRt(format!("BluetoothAdapter::GetRadioAsync await failed: {err}")))?;
     let state = radio
         .State()
         .map_err(|err| PrototypeError::WinRt(format!("Radio::State failed: {err}")))?;
@@ -64,6 +65,16 @@ pub fn query_bluetooth_availability() -> Result<BluetoothAvailability, Prototype
         adapter_present: true,
         bluetooth_enabled: enabled,
     })
+}
+
+fn audio_candidate_summary(id: String, name: String) -> DeviceSummary {
+    DeviceSummary {
+        id,
+        name,
+        // AudioPlaybackConnection returns enabled A2DP sink interfaces. Interface-level
+        // Pairing can be false even when the parent Bluetooth device is paired.
+        is_paired: true,
+    }
 }
 
 pub fn discover_audio_candidates() -> Result<Vec<DeviceSummary>, PrototypeError> {
@@ -86,28 +97,15 @@ pub fn discover_audio_candidates() -> Result<Vec<DeviceSummary>, PrototypeError>
 
     let mut results = Vec::new();
     for device in &devices {
-        let name = device
-            .Name()
-            .map_err(|err| PrototypeError::WinRt(format!("DeviceInformation::Name failed: {err}")))?;
-        let pairing = device
-            .Pairing()
-            .map_err(|err| PrototypeError::WinRt(format!("DeviceInformation::Pairing failed: {err}")))?;
-        let is_paired = pairing.IsPaired().map_err(|err| {
-            PrototypeError::WinRt(format!(
-                "DeviceInformationPairing::IsPaired failed: {err}"
-            ))
+        let name = device.Name().map_err(|err| {
+            PrototypeError::WinRt(format!("DeviceInformation::Name failed: {err}"))
         })?;
+        let id = device
+            .Id()
+            .map_err(|err| PrototypeError::WinRt(format!("DeviceInformation::Id failed: {err}")))?
+            .to_string();
 
-        if is_paired {
-            results.push(DeviceSummary {
-                id: device
-                    .Id()
-                    .map_err(|err| PrototypeError::WinRt(format!("DeviceInformation::Id failed: {err}")))?
-                    .to_string(),
-                name: name.to_string(),
-                is_paired,
-            });
-        }
+        results.push(audio_candidate_summary(id, name.to_string()));
     }
 
     Ok(results)
@@ -119,9 +117,12 @@ pub fn audio_playback_api_available() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{BluetoothAvailability, PrototypeError, map_default_adapter_error, radio_state_is_enabled};
-    use windows::core::{Error as WinError, HRESULT};
+    use super::{
+        BluetoothAvailability, PrototypeError, audio_candidate_summary, map_default_adapter_error,
+        radio_state_is_enabled,
+    };
     use windows::Devices::Radios::RadioState;
+    use windows::core::{Error as WinError, HRESULT};
 
     #[test]
     fn radio_state_mapping_uses_operational_on_state_only() {
@@ -133,8 +134,8 @@ mod tests {
 
     #[test]
     fn empty_error_maps_to_adapter_missing() {
-        let availability =
-            map_default_adapter_error(WinError::empty(), "ignored").expect("empty error should map to adapter-missing");
+        let availability = map_default_adapter_error(WinError::empty(), "ignored")
+            .expect("empty error should map to adapter-missing");
 
         assert_eq!(
             availability,
@@ -156,5 +157,14 @@ mod tests {
             }
             other => panic!("expected WinRt error, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn audio_selector_candidate_is_connectable_even_when_interface_pairing_is_false() {
+        let candidate = audio_candidate_summary("device-id".to_string(), "Redmi K70E".to_string());
+
+        assert_eq!(candidate.id, "device-id");
+        assert_eq!(candidate.name, "Redmi K70E");
+        assert!(candidate.is_paired);
     }
 }

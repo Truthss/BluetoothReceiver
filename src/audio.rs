@@ -1,7 +1,5 @@
 use windows::Media::Audio::{
-    AudioPlaybackConnection,
-    AudioPlaybackConnectionOpenResultStatus,
-    AudioPlaybackConnectionState,
+    AudioPlaybackConnection, AudioPlaybackConnectionOpenResultStatus, AudioPlaybackConnectionState,
 };
 use windows::core::HSTRING;
 
@@ -14,19 +12,21 @@ pub struct AudioSessionHandle {
 
 impl AudioSessionHandle {
     pub fn current_state(&self) -> Result<AudioPlaybackConnectionState, PrototypeError> {
-        self.connection
-            .State()
-            .map_err(|err| PrototypeError::WinRt(format!("AudioPlaybackConnection::State failed: {err}")))
+        self.connection.State().map_err(|err| {
+            PrototypeError::WinRt(format!("AudioPlaybackConnection::State failed: {err}"))
+        })
     }
 
     pub fn close(self) -> Result<(), PrototypeError> {
-        self.connection
-            .Close()
-            .map_err(|err| PrototypeError::WinRt(format!("AudioPlaybackConnection::Close failed: {err}")))
+        self.connection.Close().map_err(|err| {
+            PrototypeError::WinRt(format!("AudioPlaybackConnection::Close failed: {err}"))
+        })
     }
 }
 
-fn map_open_result_status(status: AudioPlaybackConnectionOpenResultStatus) -> Result<(), PrototypeError> {
+fn map_open_result_status(
+    status: AudioPlaybackConnectionOpenResultStatus,
+) -> Result<(), PrototypeError> {
     if status == AudioPlaybackConnectionOpenResultStatus::Success {
         Ok(())
     } else {
@@ -42,26 +42,25 @@ fn close_on_failure(connection: &AudioPlaybackConnection) {
 
 pub fn open_audio_session(device_id: &str) -> Result<AudioSessionHandle, PrototypeError> {
     let id = HSTRING::from(device_id);
-    let connection = AudioPlaybackConnection::TryCreateFromId(&id)
-        .map_err(|err| PrototypeError::WinRt(format!("AudioPlaybackConnection::TryCreateFromId failed: {err}")))?;
+    let connection = AudioPlaybackConnection::TryCreateFromId(&id).map_err(|err| {
+        PrototypeError::WinRt(format!(
+            "AudioPlaybackConnection::TryCreateFromId failed: {err}"
+        ))
+    })?;
 
-    let start_action = connection
-        .StartAsync()
-        .map_err(|err| {
-            close_on_failure(&connection);
-            PrototypeError::WinRt(format!("AudioPlaybackConnection::StartAsync failed: {err}"))
-        })?;
+    let start_action = connection.StartAsync().map_err(|err| {
+        close_on_failure(&connection);
+        PrototypeError::WinRt(format!("AudioPlaybackConnection::StartAsync failed: {err}"))
+    })?;
     pollster::block_on(start_action).map_err(|err| {
         close_on_failure(&connection);
         PrototypeError::WinRt(format!("AudioPlaybackConnection::StartAsync failed: {err}"))
     })?;
 
-    let open_operation = connection
-        .OpenAsync()
-        .map_err(|err| {
-            close_on_failure(&connection);
-            PrototypeError::WinRt(format!("AudioPlaybackConnection::OpenAsync failed: {err}"))
-        })?;
+    let open_operation = connection.OpenAsync().map_err(|err| {
+        close_on_failure(&connection);
+        PrototypeError::WinRt(format!("AudioPlaybackConnection::OpenAsync failed: {err}"))
+    })?;
     let open_result = pollster::block_on(open_operation).map_err(|err| {
         close_on_failure(&connection);
         PrototypeError::WinRt(format!("AudioPlaybackConnection::OpenAsync failed: {err}"))
@@ -89,10 +88,13 @@ mod tests {
 
     #[test]
     fn map_open_result_status_returns_connection_failed_for_non_success() {
-        let result = map_open_result_status(AudioPlaybackConnectionOpenResultStatus::UnknownFailure);
+        let result =
+            map_open_result_status(AudioPlaybackConnectionOpenResultStatus::UnknownFailure);
         assert!(matches!(
             result,
-            Err(PrototypeError::Compatibility(CompatibilityIssue::ConnectionFailed))
+            Err(PrototypeError::Compatibility(
+                CompatibilityIssue::ConnectionFailed
+            ))
         ));
     }
 }

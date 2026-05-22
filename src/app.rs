@@ -54,8 +54,7 @@ impl BluetoothReceiverApp {
                     }
                 ));
                 if ui.button("Connect").clicked() {
-                    self.control
-                        .connect_device(&device.id, &self.audio_gateway);
+                    self.control.connect_device(&device.id, &self.audio_gateway);
                 }
             });
         }

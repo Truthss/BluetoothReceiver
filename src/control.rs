@@ -101,7 +101,8 @@ impl ReceiverControl {
 
         match probe_gateway.run_startup_probe() {
             Ok((report, devices)) => {
-                let mut status_text = format!("Probe complete: {} candidate device(s).", devices.len());
+                let mut status_text =
+                    format!("Probe complete: {} candidate device(s).", devices.len());
                 if let Some(close_warning) = close_warning {
                     status_text = format!("{status_text} {close_warning}");
                 }
@@ -158,13 +159,15 @@ impl ReceiverControl {
             Ok(false) => {
                 self.active_session = None;
                 self.session.mark_disconnected();
-                self.status_text = "Audio session ended. Returned to retry-ready state.".to_string();
+                self.status_text =
+                    "Audio session ended. Returned to retry-ready state.".to_string();
             }
             Err(err) => {
                 self.active_session = None;
                 self.session.mark_recoverable_error();
-                self.status_text =
-                    format!("Audio session state check failed: {err}. Returned to retry-ready state.");
+                self.status_text = format!(
+                    "Audio session state check failed: {err}. Returned to retry-ready state."
+                );
             }
         }
     }
