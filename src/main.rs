@@ -7,13 +7,21 @@ mod domain;
 mod probe;
 mod session;
 
-use app::BluetoothReceiverApp;
+use app::{BluetoothReceiverApp, install_chinese_font};
+use diagnostics::init_logging;
+use tracing::info;
 
 fn main() -> eframe::Result {
+    init_logging();
+    info!("starting BluetoothReceiver prototype");
+
     let options = eframe::NativeOptions::default();
     eframe::run_native(
         "BluetoothReceiver Prototype",
         options,
-        Box::new(|_cc| Ok(Box::new(BluetoothReceiverApp::default()))),
+        Box::new(|cc| {
+            install_chinese_font(&cc.egui_ctx);
+            Ok(Box::new(BluetoothReceiverApp::default()))
+        }),
     )
 }
