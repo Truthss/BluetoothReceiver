@@ -1,17 +1,17 @@
-#[path = "../src/domain.rs"]
-mod domain;
-#[path = "../src/diagnostics.rs"]
-mod diagnostics;
-#[path = "../src/probe.rs"]
-mod probe;
-#[path = "../src/bluetooth.rs"]
-mod bluetooth;
 #[path = "../src/audio.rs"]
 mod audio;
-#[path = "../src/session.rs"]
-mod session;
+#[path = "../src/bluetooth.rs"]
+mod bluetooth;
 #[path = "../src/control.rs"]
 mod control;
+#[path = "../src/diagnostics.rs"]
+mod diagnostics;
+#[path = "../src/domain.rs"]
+mod domain;
+#[path = "../src/probe.rs"]
+mod probe;
+#[path = "../src/session.rs"]
+mod session;
 
 use std::cell::RefCell;
 
@@ -74,6 +74,15 @@ fn ready_report(candidate_count: usize) -> ProbeReport {
     }
 }
 
+fn no_compatible_report() -> ProbeReport {
+    ProbeReport {
+        state: SessionState::NoCompatibleDevice,
+        issues: vec![CompatibilityIssue::NoCandidateDevices],
+        bluetooth_available: true,
+        candidate_count: 0,
+    }
+}
+
 fn ready_control_with_device() -> ReceiverControl {
     let mut control = ReceiverControl::new();
     let probe = successful_probe(ready_report(1), vec![paired_pixel()]);
@@ -131,7 +140,10 @@ impl FakeAudioGateway {
 }
 
 impl AudioGateway for FakeAudioGateway {
-    fn open_audio_session(&self, _device_id: &str) -> Result<Box<dyn AudioSession>, PrototypeError> {
+    fn open_audio_session(
+        &self,
+        _device_id: &str,
+    ) -> Result<Box<dyn AudioSession>, PrototypeError> {
         self.result.replace(Err(PrototypeError::WinRt(
             "fake audio gateway called more than once".to_string(),
         )))
@@ -144,7 +156,10 @@ fn receiver_control_initial_view_matches_startup_state() {
     let view = control.view();
 
     assert_eq!(view.state, SessionState::Unsupported);
-    assert_eq!(view.status_text, "Press Refresh Environment to probe support.");
+    assert_eq!(
+        view.status_text,
+        "Press Refresh Environment to probe support."
+    );
     assert!(view.probe_report.is_none());
     assert!(view.devices.is_empty());
 }
@@ -161,6 +176,20 @@ fn refresh_environment_syncs_report_devices_and_ready_state() {
     assert_eq!(view.devices, vec![paired_pixel()]);
     assert_eq!(view.probe_report, Some(ready_report(1)));
     assert_eq!(view.status_text, "Probe complete: 1 candidate device(s).");
+}
+
+#[test]
+fn refresh_environment_surfaces_no_compatible_device_state() {
+    let mut control = ReceiverControl::new();
+    let probe = successful_probe(no_compatible_report(), Vec::new());
+
+    control.refresh_environment(&probe);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::NoCompatibleDevice);
+    assert!(view.devices.is_empty());
+    assert_eq!(view.probe_report, Some(no_compatible_report()));
+    assert_eq!(view.status_text, "Probe complete: 0 candidate device(s).");
 }
 
 #[test]

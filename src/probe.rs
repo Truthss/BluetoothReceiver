@@ -25,10 +25,7 @@ fn should_discover_candidates(
     bluetooth_enabled: bool,
     audio_api_available: bool,
 ) -> bool {
-    windows_build_supported
-        && bluetooth_adapter_present
-        && bluetooth_enabled
-        && audio_api_available
+    windows_build_supported && bluetooth_adapter_present && bluetooth_enabled && audio_api_available
 }
 
 pub fn windows_build_is_supported(device_family_version: &str) -> bool {
@@ -41,11 +38,14 @@ pub fn windows_build_is_supported(device_family_version: &str) -> bool {
 }
 
 pub fn query_windows_build_supported() -> Result<bool, PrototypeError> {
-    let version_info = AnalyticsInfo::VersionInfo()
-        .map_err(|err| PrototypeError::WinRt(format!("AnalyticsInfo::VersionInfo failed: {err}")))?;
-    let version = version_info
-        .DeviceFamilyVersion()
-        .map_err(|err| PrototypeError::WinRt(format!("AnalyticsVersionInfo::DeviceFamilyVersion failed: {err}")))?;
+    let version_info = AnalyticsInfo::VersionInfo().map_err(|err| {
+        PrototypeError::WinRt(format!("AnalyticsInfo::VersionInfo failed: {err}"))
+    })?;
+    let version = version_info.DeviceFamilyVersion().map_err(|err| {
+        PrototypeError::WinRt(format!(
+            "AnalyticsVersionInfo::DeviceFamilyVersion failed: {err}"
+        ))
+    })?;
 
     Ok(windows_build_is_supported(&version.to_string()))
 }
@@ -82,10 +82,10 @@ pub fn evaluate_probe_inputs(inputs: ProbeInputs) -> ProbeReport {
         )
     }) {
         SessionState::Unsupported
-    } else if issues.contains(&CompatibilityIssue::NoCandidateDevices)
-        || issues.contains(&CompatibilityIssue::BluetoothDisabled)
-    {
-        SessionState::NeedsPairing
+    } else if issues.contains(&CompatibilityIssue::BluetoothDisabled) {
+        SessionState::BluetoothDisabled
+    } else if issues.contains(&CompatibilityIssue::NoCandidateDevices) {
+        SessionState::NoCompatibleDevice
     } else {
         SessionState::Ready
     };

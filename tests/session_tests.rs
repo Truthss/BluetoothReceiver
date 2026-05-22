@@ -1,16 +1,16 @@
-#[path = "../src/domain.rs"]
-mod domain;
-#[path = "../src/diagnostics.rs"]
-mod diagnostics;
-#[path = "../src/probe.rs"]
-mod probe;
 #[path = "../src/bluetooth.rs"]
 mod bluetooth;
+#[path = "../src/diagnostics.rs"]
+mod diagnostics;
+#[path = "../src/domain.rs"]
+mod domain;
+#[path = "../src/probe.rs"]
+mod probe;
 #[path = "../src/session.rs"]
 mod session;
 
-use domain::{CompatibilityIssue, SessionState};
 use bluetooth::BluetoothAvailability;
+use domain::{CompatibilityIssue, SessionState};
 use probe::{ProbeInputs, evaluate_probe_inputs};
 use session::PrototypeSession;
 
@@ -25,7 +25,10 @@ fn probe_marks_unsupported_when_bluetooth_is_missing() {
     });
 
     assert_eq!(report.state, SessionState::Unsupported);
-    assert_eq!(report.issues, vec![CompatibilityIssue::BluetoothAdapterMissing]);
+    assert_eq!(
+        report.issues,
+        vec![CompatibilityIssue::BluetoothAdapterMissing]
+    );
 }
 
 #[test]
@@ -43,7 +46,22 @@ fn probe_marks_ready_when_all_requirements_pass() {
 }
 
 #[test]
-fn probe_marks_needs_pairing_when_bluetooth_is_disabled() {
+fn probe_marks_no_compatible_device_when_candidate_count_is_zero() {
+    let report = evaluate_probe_inputs(ProbeInputs {
+        windows_build_supported: true,
+        bluetooth_adapter_present: true,
+        bluetooth_enabled: true,
+        audio_api_available: true,
+        candidate_count: 0,
+    });
+
+    assert_eq!(report.state, SessionState::NoCompatibleDevice);
+    assert_eq!(report.issues, vec![CompatibilityIssue::NoCandidateDevices]);
+    assert_eq!(report.candidate_count, 0);
+}
+
+#[test]
+fn probe_marks_bluetooth_disabled_when_radio_off() {
     let report = evaluate_probe_inputs(ProbeInputs {
         windows_build_supported: true,
         bluetooth_adapter_present: true,
@@ -52,14 +70,18 @@ fn probe_marks_needs_pairing_when_bluetooth_is_disabled() {
         candidate_count: 1,
     });
 
-    assert_eq!(report.state, SessionState::NeedsPairing);
+    assert_eq!(report.state, SessionState::BluetoothDisabled);
     assert_eq!(report.issues, vec![CompatibilityIssue::BluetoothDisabled]);
 }
 
 #[test]
 fn windows_build_parser_accepts_19041_and_rejects_18363() {
-    assert!(probe::windows_build_is_supported(&(19041u64 << 16).to_string()));
-    assert!(!probe::windows_build_is_supported(&(18363u64 << 16).to_string()));
+    assert!(probe::windows_build_is_supported(
+        &(19041u64 << 16).to_string()
+    ));
+    assert!(!probe::windows_build_is_supported(
+        &(18363u64 << 16).to_string()
+    ));
 }
 
 #[test]
@@ -95,7 +117,11 @@ fn unsupported_windows_does_not_report_no_candidate_devices() {
         candidate_count: 0,
     });
 
-    assert!(!report.issues.contains(&CompatibilityIssue::NoCandidateDevices));
+    assert!(
+        !report
+            .issues
+            .contains(&CompatibilityIssue::NoCandidateDevices)
+    );
 }
 
 #[test]
@@ -143,7 +169,7 @@ fn begin_connect_rejects_unknown_or_unpaired_devices() {
 }
 
 #[test]
-fn mark_disconnected_returns_to_ready_or_needs_pairing_based_on_devices() {
+fn mark_disconnected_returns_to_ready_or_no_compatible_device_based_on_devices() {
     let mut ready_session = PrototypeSession::new();
     ready_session.set_ready_devices(vec![domain::DeviceSummary {
         id: "device-1".to_string(),
@@ -154,14 +180,17 @@ fn mark_disconnected_returns_to_ready_or_needs_pairing_based_on_devices() {
     ready_session.mark_disconnected();
     assert_eq!(ready_session.state(), SessionState::Ready);
 
-    let mut needs_pairing_session = PrototypeSession::new();
-    needs_pairing_session.set_ready_devices(vec![domain::DeviceSummary {
+    let mut no_compatible_session = PrototypeSession::new();
+    no_compatible_session.set_ready_devices(vec![domain::DeviceSummary {
         id: "device-2".to_string(),
         name: "Speaker".to_string(),
         is_paired: false,
     }]);
-    needs_pairing_session.mark_disconnected();
-    assert_eq!(needs_pairing_session.state(), SessionState::NeedsPairing);
+    no_compatible_session.mark_disconnected();
+    assert_eq!(
+        no_compatible_session.state(),
+        SessionState::NoCompatibleDevice
+    );
 }
 
 #[test]

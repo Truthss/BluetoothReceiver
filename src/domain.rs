@@ -3,7 +3,8 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionState {
     Unsupported,
-    NeedsPairing,
+    BluetoothDisabled,
+    NoCompatibleDevice,
     Ready,
     Connecting,
     Streaming,
@@ -15,7 +16,8 @@ impl SessionState {
     pub fn label(self) -> &'static str {
         match self {
             Self::Unsupported => "Unsupported",
-            Self::NeedsPairing => "Needs Pairing",
+            Self::BluetoothDisabled => "Bluetooth Disabled",
+            Self::NoCompatibleDevice => "No Compatible Device",
             Self::Ready => "Ready",
             Self::Connecting => "Connecting",
             Self::Streaming => "Streaming",
@@ -43,7 +45,7 @@ impl CompatibilityIssue {
             }
             Self::BluetoothAdapterMissing => "No Bluetooth adapter detected.",
             Self::BluetoothDisabled => "Bluetooth adapter is present but disabled.",
-            Self::NoCandidateDevices => "No paired compatible Bluetooth audio devices found.",
+            Self::NoCandidateDevices => "No compatible paired Bluetooth audio device found.",
             Self::PortableRuntimeUnsupported => {
                 "Required Windows runtime capability is unavailable in portable mode."
             }

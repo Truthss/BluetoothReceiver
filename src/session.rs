@@ -12,7 +12,7 @@ impl PrototypeSession {
         if self.devices.iter().any(|d| d.is_paired) {
             SessionState::Ready
         } else {
-            SessionState::NeedsPairing
+            SessionState::NoCompatibleDevice
         }
     }
 
@@ -39,7 +39,8 @@ impl PrototypeSession {
         self.selected_device_id = None;
         self.state = match report.state {
             SessionState::Unsupported => SessionState::Unsupported,
-            SessionState::NeedsPairing => SessionState::NeedsPairing,
+            SessionState::BluetoothDisabled => SessionState::BluetoothDisabled,
+            SessionState::NoCompatibleDevice => SessionState::NoCompatibleDevice,
             SessionState::Ready => self.fallback_state_from_devices(),
             _ => self.fallback_state_from_devices(),
         };

@@ -1,10 +1,10 @@
 ---
 title: Milestone 1 Validation
 created: 2026-05-21
-updated: 2026-05-21
+updated: 2026-05-22
 type: runbook
 tags: [validation, bluetooth, prototype]
-sources: [docs/superpowers/specs/2026-05-21-windows-bluetooth-audio-sink-design.md]
+sources: [docs/superpowers/specs/2026-05-21-windows-bluetooth-audio-sink-design.md, docs/superpowers/specs/2026-05-22-technical-session-state-design.md]
 status: active
 ---
 
@@ -21,7 +21,7 @@ status: active
 
 1. Launch the prototype.
 2. Click `Refresh Environment`.
-3. Confirm the app reports either `Ready` or `Needs Pairing`.
+3. Confirm the app reports `Ready`, `Bluetooth Disabled`, or `No Compatible Device`.
 4. If the device list shows the Android phone, click `Connect`.
 5. Start media playback on the phone.
 6. Confirm audio plays from the PC output device.

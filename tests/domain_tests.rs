@@ -1,15 +1,22 @@
-#[path = "../src/domain.rs"]
-mod domain;
 #[path = "../src/diagnostics.rs"]
 mod diagnostics;
+#[path = "../src/domain.rs"]
+mod domain;
 
+use diagnostics::{PrototypeError, render_issue_list};
 use domain::{CompatibilityIssue, SessionState};
-use diagnostics::{render_issue_list, PrototypeError};
 
 #[test]
 fn session_state_labels_are_stable() {
     assert_eq!(SessionState::Unsupported.label(), "Unsupported");
-    assert_eq!(SessionState::NeedsPairing.label(), "Needs Pairing");
+    assert_eq!(
+        SessionState::BluetoothDisabled.label(),
+        "Bluetooth Disabled"
+    );
+    assert_eq!(
+        SessionState::NoCompatibleDevice.label(),
+        "No Compatible Device"
+    );
     assert_eq!(SessionState::Ready.label(), "Ready");
     assert_eq!(SessionState::Connecting.label(), "Connecting");
     assert_eq!(SessionState::Streaming.label(), "Streaming");
@@ -22,6 +29,14 @@ fn compatibility_issue_messages_are_user_facing() {
     assert_eq!(
         CompatibilityIssue::WindowsVersionTooOld.message(),
         "Windows version too old for remote Bluetooth audio playback."
+    );
+    assert_eq!(
+        CompatibilityIssue::BluetoothDisabled.message(),
+        "Bluetooth adapter is present but disabled."
+    );
+    assert_eq!(
+        CompatibilityIssue::NoCandidateDevices.message(),
+        "No compatible paired Bluetooth audio device found."
     );
     assert_eq!(
         CompatibilityIssue::PortableRuntimeUnsupported.message(),
@@ -45,7 +60,10 @@ fn render_issue_list_formats_multiple_lines() {
 #[test]
 fn prototype_error_compatibility_is_user_facing() {
     let err = PrototypeError::Compatibility(CompatibilityIssue::BluetoothAdapterMissing);
-    assert_eq!(err.to_string(), "Compatibility issue: No Bluetooth adapter detected.");
+    assert_eq!(
+        err.to_string(),
+        "Compatibility issue: No Bluetooth adapter detected."
+    );
 }
 #[test]
 fn connection_failed_issue_has_expected_message() {
