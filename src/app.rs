@@ -89,7 +89,9 @@ pub fn install_app_fonts(ctx: &egui::Context, include_cjk: bool) {
     let fonts = build_app_font_definitions(
         first_existing_font_bytes(WINDOWS_UI_FONT_PATHS),
         first_existing_font_bytes(WINDOWS_MONO_FONT_PATHS),
-        include_cjk.then(|| first_existing_font_bytes(WINDOWS_CJK_FONT_PATHS)).flatten(),
+        include_cjk
+            .then(|| first_existing_font_bytes(WINDOWS_CJK_FONT_PATHS))
+            .flatten(),
     );
 
     if fonts.font_data.is_empty() {
@@ -105,15 +107,14 @@ fn contains_non_ascii(text: &str) -> bool {
 
 fn view_requires_cjk_fonts(view: &ReceiverView) -> bool {
     contains_non_ascii(&view.status_text)
+        || view.recent_device_name.as_deref().is_some_and(|name| {
+            contains_non_ascii(name)
+                && (view.state == SessionState::Streaming || view.recommended_device_id.is_some())
+        })
         || view
-            .recent_device_name
-            .as_deref()
-            .is_some_and(|name| {
-                contains_non_ascii(name)
-                    && (view.state == SessionState::Streaming
-                        || view.recommended_device_id.is_some())
-            })
-        || view.devices.iter().any(|device| contains_non_ascii(&device.name))
+            .devices
+            .iter()
+            .any(|device| contains_non_ascii(&device.name))
         || view
             .diagnostics
             .iter()
@@ -381,11 +382,6 @@ impl BluetoothReceiverApp {
         if actions.disconnect_clicked {
             self.control.disconnect_active_session();
         }
-        if actions.confirm_playback_clicked {
-            self.control.confirm_pending_playback();
-            let updated_view = self.control.view();
-            let _ = persist_streaming_recent_device(&updated_view, &self.recent_store);
-        }
         if actions.hide_clicked {
             if self.ensure_tray_runtime(ui.ctx()) {
                 ui.ctx()
@@ -438,11 +434,10 @@ impl Drop for BluetoothReceiverApp {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_app_font_definitions,
-        contains_non_ascii, persist_streaming_recent_device,
-        prepared_device_ids_for_view,
-        persist_streaming_recent_device_on_transition, run_startup_refresh_once,
-        should_hide_to_tray, view_requires_cjk_fonts, CJK_FONT_NAME, MONO_FONT_NAME, UI_FONT_NAME,
+        build_app_font_definitions, contains_non_ascii, persist_streaming_recent_device,
+        persist_streaming_recent_device_on_transition, prepared_device_ids_for_view,
+        run_startup_refresh_once, should_hide_to_tray, view_requires_cjk_fonts, CJK_FONT_NAME,
+        MONO_FONT_NAME, UI_FONT_NAME,
     };
     use crate::control::{
         AudioGateway, AudioOpenResult, AudioPlaybackStatus, ProbeGateway, ReceiverControl,
@@ -627,7 +622,10 @@ mod tests {
             awaiting_playback_confirmation: false,
         };
 
-        assert_eq!(prepared_device_ids_for_view(&view), vec!["device-2".to_string()]);
+        assert_eq!(
+            prepared_device_ids_for_view(&view),
+            vec!["device-2".to_string()]
+        );
     }
 
     #[test]

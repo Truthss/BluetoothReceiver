@@ -18,6 +18,11 @@ use std::time::Instant;
 use tracing::info;
 use ui::theme::install_visual_theme;
 
+const DEFAULT_WINDOW_WIDTH: f32 = 460.0;
+const DEFAULT_WINDOW_HEIGHT: f32 = 640.0;
+const MIN_WINDOW_WIDTH: f32 = 380.0;
+const MIN_WINDOW_HEIGHT: f32 = 520.0;
+
 fn main() -> eframe::Result {
     let main_started_at = Instant::now();
     match perf::parse_perf_args_with_help(std::env::args().skip(1)) {
@@ -50,8 +55,8 @@ fn main() -> eframe::Result {
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([460.0, 580.0])
-            .with_min_inner_size([380.0, 460.0]),
+            .with_inner_size([DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT])
+            .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT]),
         ..Default::default()
     };
     eframe::run_native(

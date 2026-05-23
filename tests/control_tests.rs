@@ -480,23 +480,39 @@ fn connect_device_marks_streaming_only_after_recovered_playback_ready_session() 
 }
 
 #[test]
-fn connect_device_keeps_connecting_when_audio_open_outcome_is_pending_verification() {
+fn pending_verification_marks_streaming_as_soon_as_connection_is_open() {
     let audio = FakeAudioGateway::pending_with(FakeAudioSession::pending());
     let mut control = ready_control_with_gateway(&audio);
 
     control.connect_device("device-1", &audio);
     let view = control.view();
 
-    assert_eq!(view.state, SessionState::Connecting);
-    assert_eq!(
-        view.status_text,
-        "Audio session opened. Waiting for playback verification."
-    );
-    assert!(view.awaiting_playback_confirmation);
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.status_text, "Streaming from Pixel 9.");
+    assert!(!view.awaiting_playback_confirmation);
 }
 
 #[test]
-fn poll_pending_session_promotes_to_streaming_after_positive_verification() {
+fn streaming_session_stays_streaming_while_playback_has_not_started_yet() {
+    let audio = FakeAudioGateway::pending_with(FakeAudioSession::sequence(vec![
+        FakePlaybackStatus::PendingVerification,
+        FakePlaybackStatus::PendingVerification,
+    ]));
+    let mut control = ready_control_with_gateway(&audio);
+
+    control.connect_device("device-1", &audio);
+    assert_eq!(control.view().state, SessionState::Streaming);
+
+    control.poll_active_session();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.status_text, "Streaming from Pixel 9.");
+    assert!(!view.awaiting_playback_confirmation);
+}
+
+#[test]
+fn poll_session_opened_before_playback_stays_streaming_after_positive_verification() {
     let audio = FakeAudioGateway::pending_with(FakeAudioSession::sequence(vec![
         FakePlaybackStatus::PendingVerification,
         FakePlaybackStatus::StreamingReady,
@@ -504,7 +520,7 @@ fn poll_pending_session_promotes_to_streaming_after_positive_verification() {
     let mut control = ready_control_with_gateway(&audio);
 
     control.connect_device("device-1", &audio);
-    assert_eq!(control.view().state, SessionState::Connecting);
+    assert_eq!(control.view().state, SessionState::Streaming);
 
     control.poll_active_session();
     control.poll_active_session();
@@ -516,7 +532,7 @@ fn poll_pending_session_promotes_to_streaming_after_positive_verification() {
 }
 
 #[test]
-fn poll_pending_session_failure_counts_toward_retry_budget() {
+fn poll_session_opened_before_playback_returns_to_ready_when_session_closes() {
     let audio = FakeAudioGateway::pending_with(FakeAudioSession::sequence(vec![
         FakePlaybackStatus::PendingVerification,
         FakePlaybackStatus::Closed,
@@ -527,63 +543,16 @@ fn poll_pending_session_failure_counts_toward_retry_budget() {
     assert_eq!(control.view().retry_attempts, 0);
 
     control.poll_active_session();
-    assert_eq!(control.view().state, SessionState::Connecting);
+    assert_eq!(control.view().state, SessionState::Streaming);
 
     control.poll_active_session();
     let view = control.view();
 
     assert_eq!(view.state, SessionState::Ready);
-    assert_eq!(view.retry_attempts, 1);
+    assert_eq!(view.retry_attempts, 0);
     assert_eq!(
         view.status_text,
-        "Audio session ended before verification. Returned to retry-ready state."
-    );
-}
-
-#[test]
-fn confirm_pending_playback_promotes_to_streaming_when_session_is_still_open() {
-    let audio = FakeAudioGateway::pending_with(FakeAudioSession::pending());
-    let mut control = ready_control_with_gateway(&audio);
-
-    control.connect_device("device-1", &audio);
-    control.confirm_pending_playback();
-    let view = control.view();
-
-    assert_eq!(view.state, SessionState::Streaming);
-    assert_eq!(view.status_text, "Streaming from Pixel 9.");
-}
-
-#[test]
-fn confirm_pending_playback_sets_skip_message_when_no_active_session() {
-    let mut control = ready_control_with_device();
-
-    control.confirm_pending_playback();
-    let view = control.view();
-
-    assert_eq!(view.state, SessionState::Ready);
-    assert_eq!(
-        view.status_text,
-        "Confirm skipped: no pending audio session."
-    );
-}
-
-#[test]
-fn confirm_pending_playback_sets_skip_message_when_session_is_streaming() {
-    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
-        poll: FakeSessionPoll::Open,
-        close_error: None,
-    });
-    let mut control = ready_control_with_gateway(&audio);
-    control.connect_device("device-1", &audio);
-    assert_eq!(control.view().state, SessionState::Streaming);
-
-    control.confirm_pending_playback();
-    let view = control.view();
-
-    assert_eq!(view.state, SessionState::Streaming);
-    assert_eq!(
-        view.status_text,
-        "Confirm skipped: no pending audio session."
+        "Audio session ended. Returned to retry-ready state."
     );
 }
 
@@ -654,10 +623,9 @@ fn connect_device_does_not_mark_streaming_when_audio_opens_without_playback() {
 
     assert_eq!(view.state, SessionState::Ready);
     assert_eq!(view.retry_attempts, 1);
-    assert!(
-        view.status_text
-            .contains("opened without playback readiness")
-    );
+    assert!(view
+        .status_text
+        .contains("opened without playback readiness"));
     assert!(view.status_text.contains("after 3 attempt(s)"));
     assert_eq!(view.diagnostics.len(), 1);
     assert_eq!(view.diagnostics[0].title, "Connection failed");

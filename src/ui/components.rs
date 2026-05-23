@@ -39,7 +39,6 @@ pub struct UiActions {
     pub refresh_clicked: bool,
     pub retry_clicked: bool,
     pub disconnect_clicked: bool,
-    pub confirm_playback_clicked: bool,
     pub hide_clicked: bool,
     pub connect_device_index: Option<usize>,
 }
@@ -74,6 +73,25 @@ pub fn render_console(ui: &mut egui::Ui, view: &ReceiverView, tray_active: bool)
     actions
 }
 
+fn uses_console_scroll_area() -> bool {
+    false
+}
+
+fn requires_device_list_scroll(view: &ReceiverView) -> bool {
+    view.devices.len() > 1
+}
+
+fn action_button_count(view: &ReceiverView, tray_active: bool) -> usize {
+    let enabled = ActionSet::for_view(view, tray_active);
+    [
+        enabled.refresh_enabled,
+        enabled.retry_enabled,
+        enabled.disconnect_enabled,
+        enabled.hide_enabled,
+    ]
+    .len()
+}
+
 fn render_ambient_header(ui: &mut egui::Ui, theme: &UiTheme) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 122.0), egui::Sense::hover());
@@ -87,13 +105,6 @@ fn render_ambient_header(ui: &mut egui::Ui, theme: &UiTheme) {
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
 
-    child.label(
-        egui::RichText::new(copy::PRODUCT_LABEL)
-            .monospace()
-            .size(11.0)
-            .color(theme.mute.color()),
-    );
-    child.add_space(8.0);
     child.label(
         egui::RichText::new(copy::PRODUCT_NAME)
             .size(30.0)
@@ -207,15 +218,6 @@ fn render_action_row(
             button_kind(primary, copy::ACTION_DISCONNECT),
             enabled.disconnect_enabled,
         );
-        if view.awaiting_playback_confirmation {
-            actions.confirm_playback_clicked = branded_button(
-                ui,
-                theme,
-                copy::ACTION_CONFIRM_PLAYBACK,
-                button_kind(primary, copy::ACTION_CONFIRM_PLAYBACK),
-                true,
-            );
-        }
         actions.hide_clicked = branded_button(
             ui,
             theme,
@@ -231,6 +233,7 @@ mod tests {
     use super::ActionSet;
     use crate::control::ReceiverView;
     use crate::domain::SessionState;
+    use eframe::egui;
 
     fn base_view(state: SessionState, awaiting_playback_confirmation: bool) -> ReceiverView {
         ReceiverView {
@@ -248,12 +251,68 @@ mod tests {
     }
 
     #[test]
-    fn pending_view_disables_retry_and_allows_disconnect() {
+    fn pending_view_has_no_user_confirmation_action() {
         let view = base_view(SessionState::Connecting, true);
         let actions = ActionSet::for_view(&view, false);
 
         assert!(!actions.retry_enabled);
         assert!(actions.disconnect_enabled);
+    }
+
+    #[test]
+    fn console_body_does_not_scroll_when_multiple_devices_are_visible() {
+        let view = ReceiverView {
+            state: SessionState::Ready,
+            status_text: "Probe complete: 2 candidate device(s).".to_string(),
+            retry_attempts: 0,
+            probe_report: None,
+            diagnostics: Vec::new(),
+            devices: vec![
+                crate::domain::DeviceSummary {
+                    id: "device-1".to_string(),
+                    name: "Pixel 9".to_string(),
+                    is_paired: true,
+                },
+                crate::domain::DeviceSummary {
+                    id: "device-2".to_string(),
+                    name: "Galaxy S24".to_string(),
+                    is_paired: true,
+                },
+            ],
+            recent_device_name: None,
+            recommended_device_id: None,
+            connection_actions_enabled: true,
+            awaiting_playback_confirmation: false,
+        };
+
+        assert!(!super::uses_console_scroll_area());
+        assert!(super::requires_device_list_scroll(&view));
+    }
+
+    #[test]
+    fn diagnostics_do_not_enable_device_list_scrolling_on_their_own() {
+        let mut view = base_view(SessionState::Ready, false);
+        view.diagnostics.push(crate::domain::DiagnosticEntry {
+            severity: crate::domain::DiagnosticSeverity::Warning,
+            title: "Warning".to_string(),
+            detail: "Something happened.".to_string(),
+            action: crate::domain::UserAction::Retry,
+        });
+
+        assert!(!super::requires_device_list_scroll(&view));
+    }
+
+    #[test]
+    fn button_sizes_are_fixed_for_hover_stability() {
+        assert_eq!(super::ACTION_BUTTON_SIZE, egui::vec2(94.0, 34.0));
+        assert_eq!(super::DEVICE_BUTTON_SIZE, egui::vec2(88.0, 34.0));
+    }
+
+    #[test]
+    fn pending_view_does_not_add_a_fourth_confirmation_button() {
+        let view = base_view(SessionState::Connecting, true);
+
+        assert_eq!(super::action_button_count(&view, false), 4);
     }
 }
 
@@ -276,20 +335,44 @@ fn render_device_section(
     }
 
     let connect_enabled = view.state == SessionState::Ready && view.connection_actions_enabled;
-    for (index, device) in view.devices.iter().enumerate() {
-        let is_recent = view.recommended_device_id.as_deref() == Some(device.id.as_str());
-        let row_clicked = render_device_row(
-            ui,
-            theme,
-            &device.name,
-            is_recent,
-            device.is_paired,
-            connect_enabled,
-        );
-        if row_clicked {
-            actions.connect_device_index = Some(index);
-        }
+    egui::ScrollArea::vertical()
+        .id_salt("receiver-device-list-scroll")
+        .auto_shrink([false, false])
+        .max_height(device_list_max_height(
+            ui.available_height(),
+            view.diagnostics.len(),
+        ))
+        .show(ui, |ui| {
+            for (index, device) in view.devices.iter().enumerate() {
+                let is_recent = view.recommended_device_id.as_deref() == Some(device.id.as_str());
+                let row_clicked = render_device_row(
+                    ui,
+                    theme,
+                    &device.name,
+                    is_recent,
+                    device.is_paired,
+                    connect_enabled,
+                );
+                if row_clicked {
+                    actions.connect_device_index = Some(index);
+                }
+            }
+        });
+}
+
+fn device_list_max_height(available_height: f32, diagnostics_count: usize) -> f32 {
+    let reserved = estimated_diagnostics_section_height(diagnostics_count);
+    (available_height - reserved).max(0.0)
+}
+
+fn estimated_diagnostics_section_height(diagnostics_count: usize) -> f32 {
+    if diagnostics_count == 0 {
+        return 0.0;
     }
+
+    DIAGNOSTICS_SECTION_TOP_SPACING
+        + DIAGNOSTICS_SECTION_HEADER_HEIGHT
+        + diagnostics_count as f32 * (DIAGNOSTIC_ENTRY_ESTIMATED_HEIGHT + DIAGNOSTIC_ENTRY_GAP)
 }
 
 fn render_device_row(
@@ -323,13 +406,7 @@ fn render_device_row(
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    clicked = branded_button(
-                        ui,
-                        theme,
-                        copy::ACTION_CONNECT,
-                        ButtonKind::Secondary,
-                        connect_enabled && is_paired,
-                    );
+                    clicked = device_connect_button(ui, theme, connect_enabled && is_paired);
                 });
             });
         });
@@ -342,7 +419,7 @@ fn render_diagnostics_section(ui: &mut egui::Ui, theme: &UiTheme, view: &Receive
         return;
     }
 
-    ui.add_space(10.0);
+    ui.add_space(DIAGNOSTICS_SECTION_TOP_SPACING);
     section_title(ui, theme, copy::SECTION_DIAGNOSTICS);
     for entry in &view.diagnostics {
         let accent = match entry.severity {
@@ -399,6 +476,13 @@ enum ButtonKind {
     Ghost,
 }
 
+const ACTION_BUTTON_SIZE: egui::Vec2 = egui::vec2(94.0, 34.0);
+const DEVICE_BUTTON_SIZE: egui::Vec2 = egui::vec2(88.0, 34.0);
+const DIAGNOSTICS_SECTION_TOP_SPACING: f32 = 10.0;
+const DIAGNOSTICS_SECTION_HEADER_HEIGHT: f32 = 20.0;
+const DIAGNOSTIC_ENTRY_ESTIMATED_HEIGHT: f32 = 92.0;
+const DIAGNOSTIC_ENTRY_GAP: f32 = 8.0;
+
 fn button_kind(primary_label: &str, label: &str) -> ButtonKind {
     if primary_label == label {
         ButtonKind::Primary
@@ -414,38 +498,121 @@ fn branded_button(
     kind: ButtonKind,
     enabled: bool,
 ) -> bool {
-    let (fill, stroke, text_color) = match kind {
-        ButtonKind::Primary => (
-            theme.ink.color(),
-            egui::Stroke::new(1.0, theme.ink.color()),
-            theme.on_primary.color(),
-        ),
-        ButtonKind::Secondary => (
-            theme.canvas.color(),
-            egui::Stroke::new(1.0, theme.hairline.color()),
-            theme.ink.color(),
-        ),
-        ButtonKind::Ghost => (
-            theme.canvas_soft.color(),
-            egui::Stroke::new(1.0, theme.hairline.color()),
-            theme.body.color(),
-        ),
-    };
+    fixed_branded_button(ui, theme, label, kind, enabled, ACTION_BUTTON_SIZE)
+}
 
-    ui.add_enabled(
+fn device_connect_button(ui: &mut egui::Ui, theme: &UiTheme, enabled: bool) -> bool {
+    fixed_branded_button(
+        ui,
+        theme,
+        copy::ACTION_CONNECT,
+        ButtonKind::Secondary,
         enabled,
-        egui::Button::new(
-            egui::RichText::new(label)
-                .size(14.0)
-                .strong()
-                .color(text_color),
-        )
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(egui::CornerRadius::same(100))
-        .min_size(egui::vec2(88.0, 34.0)),
+        DEVICE_BUTTON_SIZE,
     )
-    .clicked()
+}
+
+fn fixed_branded_button(
+    ui: &mut egui::Ui,
+    theme: &UiTheme,
+    label: &str,
+    kind: ButtonKind,
+    enabled: bool,
+    size: egui::Vec2,
+) -> bool {
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+
+    let hovered = enabled && response.hovered();
+    let pressed = enabled && response.is_pointer_button_down_on();
+    let (fill, stroke, text_color) = button_visuals(theme, kind, enabled, hovered, pressed);
+
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(100),
+        fill,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(14.0),
+        text_color,
+    );
+
+    enabled && response.clicked()
+}
+
+fn button_visuals(
+    theme: &UiTheme,
+    kind: ButtonKind,
+    enabled: bool,
+    hovered: bool,
+    pressed: bool,
+) -> (egui::Color32, egui::Stroke, egui::Color32) {
+    if !enabled {
+        return (
+            theme.canvas_soft_2.color(),
+            egui::Stroke::new(1.0, theme.hairline.color()),
+            theme.mute.color(),
+        );
+    }
+
+    match kind {
+        ButtonKind::Primary => {
+            let fill = if pressed {
+                egui::Color32::from_rgb(0x00, 0x00, 0x00)
+            } else {
+                theme.ink.color()
+            };
+            let stroke = if hovered {
+                egui::Stroke::new(1.0, theme.hairline_strong.color())
+            } else {
+                egui::Stroke::new(1.0, theme.ink.color())
+            };
+            (fill, stroke, theme.on_primary.color())
+        }
+        ButtonKind::Secondary => {
+            let fill = if pressed || hovered {
+                theme.canvas_soft_2.color()
+            } else {
+                theme.canvas.color()
+            };
+            let stroke_color = if hovered {
+                theme.hairline_strong.color()
+            } else {
+                theme.hairline.color()
+            };
+            (
+                fill,
+                egui::Stroke::new(1.0, stroke_color),
+                theme.ink.color(),
+            )
+        }
+        ButtonKind::Ghost => {
+            let fill = if pressed || hovered {
+                theme.canvas.color()
+            } else {
+                theme.canvas_soft.color()
+            };
+            let stroke_color = if hovered {
+                theme.hairline_strong.color()
+            } else {
+                theme.hairline.color()
+            };
+            (
+                fill,
+                egui::Stroke::new(1.0, stroke_color),
+                theme.body.color(),
+            )
+        }
+    }
 }
 
 fn section_title(ui: &mut egui::Ui, theme: &UiTheme, label: &str) {
