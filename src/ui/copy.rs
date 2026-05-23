@@ -9,6 +9,7 @@ pub const ACTION_RETRY: &str = "Retry";
 pub const ACTION_DISCONNECT: &str = "Disconnect";
 pub const ACTION_HIDE: &str = "Hide";
 pub const ACTION_CONNECT: &str = "Connect";
+pub const ACTION_CONFIRM_PLAYBACK: &str = "Confirm Audio";
 pub const SECTION_DEVICES: &str = "Devices";
 pub const SECTION_DIAGNOSTICS: &str = "Diagnostics";
 

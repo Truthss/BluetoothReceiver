@@ -1,4 +1,8 @@
-use crate::audio::{AudioSessionHandle, open_audio_session};
+use std::time::{Duration, Instant};
+
+use crate::audio::{
+    AudioOpenOutcome, AudioPlaybackVerificationStatus, AudioSessionHandle, open_audio_session,
+};
 use crate::diagnostics::{PrototypeError, diagnostic_for_issue};
 use crate::domain::{
     CompatibilityIssue, ConnectionAttempt, DeviceSummary, DiagnosticEntry, ProbeReport,
@@ -23,11 +27,35 @@ impl ProbeGateway for WindowsProbeGateway {
 }
 
 pub trait AudioSession {
+    fn playback_status(&self) -> Result<AudioPlaybackStatus, PrototypeError>;
     fn is_open(&self) -> Result<bool, PrototypeError>;
     fn close(&mut self) -> Result<(), PrototypeError>;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioPlaybackStatus {
+    StreamingReady,
+    PendingVerification,
+    Closed,
+}
+
+pub enum AudioOpenResult {
+    Ready(Box<dyn AudioSession>),
+    PendingVerification(Box<dyn AudioSession>),
+}
+
 impl AudioSession for AudioSessionHandle {
+    fn playback_status(&self) -> Result<AudioPlaybackStatus, PrototypeError> {
+        let status = self.playback_verification_status()?;
+        Ok(match status {
+            AudioPlaybackVerificationStatus::StreamingReady => AudioPlaybackStatus::StreamingReady,
+            AudioPlaybackVerificationStatus::PendingVerification => {
+                AudioPlaybackStatus::PendingVerification
+            }
+            AudioPlaybackVerificationStatus::Closed => AudioPlaybackStatus::Closed,
+        })
+    }
+
     fn is_open(&self) -> Result<bool, PrototypeError> {
         Ok(self.current_state()? == windows::Media::Audio::AudioPlaybackConnectionState::Opened)
     }
@@ -38,15 +66,21 @@ impl AudioSession for AudioSessionHandle {
 }
 
 pub trait AudioGateway {
-    fn open_audio_session(&self, device_id: &str) -> Result<Box<dyn AudioSession>, PrototypeError>;
+    fn open_audio_session(&self, device_id: &str) -> Result<AudioOpenResult, PrototypeError>;
 }
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WindowsAudioGateway;
 
 impl AudioGateway for WindowsAudioGateway {
-    fn open_audio_session(&self, device_id: &str) -> Result<Box<dyn AudioSession>, PrototypeError> {
-        Ok(Box::new(open_audio_session(device_id)?))
+    fn open_audio_session(&self, device_id: &str) -> Result<AudioOpenResult, PrototypeError> {
+        let outcome = open_audio_session(device_id)?;
+        Ok(match outcome {
+            AudioOpenOutcome::Ready(handle) => AudioOpenResult::Ready(Box::new(handle)),
+            AudioOpenOutcome::PendingVerification(handle) => {
+                AudioOpenResult::PendingVerification(Box::new(handle))
+            }
+        })
     }
 }
 
@@ -60,6 +94,17 @@ pub struct ReceiverView {
     pub devices: Vec<DeviceSummary>,
     pub recent_device_name: Option<String>,
     pub recommended_device_id: Option<String>,
+    pub awaiting_playback_confirmation: bool,
+}
+
+enum ActiveSession {
+    Pending {
+        handle: Box<dyn AudioSession>,
+        started_at: Instant,
+    },
+    Streaming {
+        handle: Box<dyn AudioSession>,
+    },
 }
 
 pub struct ReceiverControl {
@@ -68,7 +113,7 @@ pub struct ReceiverControl {
     devices: Vec<DeviceSummary>,
     recent_device: Option<RecentDevice>,
     session: PrototypeSession,
-    active_session: Option<Box<dyn AudioSession>>,
+    active_session: Option<ActiveSession>,
     retry_policy: RetryPolicy,
     consecutive_failures: u8,
     retry_attempts_display: u8,
@@ -76,6 +121,8 @@ pub struct ReceiverControl {
     last_attempt_device_id: Option<String>,
     status_text: String,
 }
+
+const PENDING_VERIFICATION_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl ReceiverControl {
     pub fn new() -> Self {
@@ -115,6 +162,10 @@ impl ReceiverControl {
                 .as_ref()
                 .map(|device| device.name.clone()),
             recommended_device_id,
+            awaiting_playback_confirmation: matches!(
+                self.active_session,
+                Some(ActiveSession::Pending { .. })
+            ),
         }
     }
 
@@ -134,11 +185,15 @@ impl ReceiverControl {
     }
 
     fn close_active_session(&mut self) -> Result<bool, PrototypeError> {
-        let Some(handle) = self.active_session.as_mut() else {
+        let Some(active_session) = self.active_session.as_mut() else {
             return Ok(false);
         };
 
-        handle.close()?;
+        match active_session {
+            ActiveSession::Pending { handle, .. } | ActiveSession::Streaming { handle } => {
+                handle.close()?;
+            }
+        }
         self.active_session = None;
         Ok(true)
     }
@@ -180,9 +235,9 @@ impl ReceiverControl {
         self.last_attempt_device_id = Some(device_id.to_string());
 
         match audio_gateway.open_audio_session(device_id) {
-            Ok(handle) => {
+            Ok(AudioOpenResult::Ready(handle)) => {
                 info!(device_id, device_name, "audio session opened");
-                self.active_session = Some(handle);
+                self.active_session = Some(ActiveSession::Streaming { handle });
                 self.session.mark_streaming();
                 self.consecutive_failures = 0;
                 self.retry_attempts_display = success_retry_attempts_display;
@@ -193,6 +248,26 @@ impl ReceiverControl {
                     name: device_name,
                 });
                 self.status_text = success_status;
+            }
+            Ok(AudioOpenResult::PendingVerification(handle)) => {
+                info!(
+                    device_id,
+                    device_name, "audio session opened with pending playback verification"
+                );
+                self.active_session = Some(ActiveSession::Pending {
+                    handle,
+                    started_at: Instant::now(),
+                });
+                self.consecutive_failures = 0;
+                self.retry_attempts_display = success_retry_attempts_display;
+                self.last_failed_issue = None;
+                self.diagnostics.clear();
+                self.recent_device = Some(RecentDevice {
+                    id: device_id.to_string(),
+                    name: device_name,
+                });
+                self.status_text =
+                    "Audio session opened. Waiting for playback verification.".to_string();
             }
             Err(err) => {
                 warn!(device_id, error = %err, "audio session open failed");
@@ -323,13 +398,19 @@ impl ReceiverControl {
     }
 
     pub fn disconnect_active_session(&mut self) {
-        let Some(handle) = self.active_session.as_mut() else {
+        let Some(active_session) = self.active_session.as_mut() else {
             warn!("disconnect skipped because no active audio session was present");
             self.status_text = "Disconnect skipped: no active audio session.".to_string();
             return;
         };
 
-        self.status_text = match handle.close() {
+        let close_result = match active_session {
+            ActiveSession::Pending { handle, .. } | ActiveSession::Streaming { handle } => {
+                handle.close()
+            }
+        };
+
+        self.status_text = match close_result {
             Ok(()) => {
                 info!("audio session disconnected");
                 self.active_session = None;
@@ -347,30 +428,157 @@ impl ReceiverControl {
         };
     }
 
+    fn promote_pending_to_streaming(&mut self, handle: Box<dyn AudioSession>) {
+        let device_name = self
+            .recent_device
+            .as_ref()
+            .map(|device| device.name.clone())
+            .unwrap_or_else(|| "selected device".to_string());
+        self.active_session = Some(ActiveSession::Streaming { handle });
+        self.session.mark_streaming();
+        self.status_text = format!("Streaming from {device_name}.");
+    }
+
+    fn clear_active_with_retry_ready(
+        &mut self,
+        status_text: String,
+        recoverable: bool,
+        count_as_failure: bool,
+    ) {
+        self.active_session = None;
+        if recoverable {
+            self.session.mark_recoverable_error();
+        } else {
+            self.session.mark_disconnected();
+        }
+        if count_as_failure {
+            self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+            self.retry_attempts_display = self.consecutive_failures;
+        }
+        self.last_failed_issue = Some(CompatibilityIssue::ConnectionFailed);
+        self.diagnostics = vec![diagnostic_for_issue(CompatibilityIssue::ConnectionFailed)];
+        self.status_text = status_text;
+    }
+
     pub fn poll_active_session(&mut self) {
-        let Some(handle) = self.active_session.as_ref() else {
+        let Some(active_session) = self.active_session.take() else {
+            return;
+        };
+
+        match active_session {
+            ActiveSession::Streaming { mut handle } => match handle.playback_status() {
+                Ok(AudioPlaybackStatus::StreamingReady)
+                | Ok(AudioPlaybackStatus::PendingVerification) => {
+                    self.active_session = Some(ActiveSession::Streaming { handle });
+                }
+                Ok(AudioPlaybackStatus::Closed) => {
+                    info!("audio session ended");
+                    let _ = handle.close();
+                    self.clear_active_with_retry_ready(
+                        "Audio session ended. Returned to retry-ready state.".to_string(),
+                        false,
+                        false,
+                    );
+                }
+                Err(err) => {
+                    warn!(error = %err, "audio session state check failed");
+                    let _ = handle.close();
+                    self.last_failed_issue = Self::issue_from_error(&err);
+                    self.clear_active_with_retry_ready(
+                        format!(
+                            "Audio session state check failed: {err}. Returned to retry-ready state."
+                        ),
+                        true,
+                        false,
+                    );
+                }
+            },
+            ActiveSession::Pending {
+                mut handle,
+                started_at,
+            } => match handle.playback_status() {
+                Ok(AudioPlaybackStatus::StreamingReady) => {
+                    info!("audio session playback verification succeeded");
+                    self.promote_pending_to_streaming(handle);
+                }
+                Ok(AudioPlaybackStatus::PendingVerification)
+                    if started_at.elapsed() <= PENDING_VERIFICATION_TIMEOUT =>
+                {
+                    self.active_session = Some(ActiveSession::Pending { handle, started_at });
+                }
+                Ok(AudioPlaybackStatus::PendingVerification) => {
+                    info!("pending playback verification timed out");
+                    let _ = handle.close();
+                    self.clear_active_with_retry_ready(
+                        "Audio session verification timed out. Returned to retry-ready state."
+                            .to_string(),
+                        true,
+                        true,
+                    );
+                }
+                Ok(AudioPlaybackStatus::Closed) => {
+                    info!("pending audio session ended before verification");
+                    let _ = handle.close();
+                    self.clear_active_with_retry_ready(
+                        "Audio session ended before verification. Returned to retry-ready state."
+                            .to_string(),
+                        true,
+                        true,
+                    );
+                }
+                Err(err) => {
+                    warn!(error = %err, "pending audio session verification failed");
+                    let _ = handle.close();
+                    self.last_failed_issue = Self::issue_from_error(&err);
+                    self.clear_active_with_retry_ready(
+                        format!(
+                            "Audio session verification failed: {err}. Returned to retry-ready state."
+                        ),
+                        true,
+                        true,
+                    );
+                }
+            },
+        }
+    }
+
+    pub fn confirm_pending_playback(&mut self) {
+        let Some(active_session) = self.active_session.take() else {
+            self.status_text = "Confirm skipped: no pending audio session.".to_string();
+            return;
+        };
+
+        let ActiveSession::Pending {
+            mut handle,
+            started_at: _started_at,
+        } = active_session
+        else {
+            self.active_session = Some(active_session);
+            self.status_text = "Confirm skipped: no pending audio session.".to_string();
             return;
         };
 
         match handle.is_open() {
-            Ok(true) => {}
+            Ok(true) => {
+                self.promote_pending_to_streaming(handle);
+            }
             Ok(false) => {
-                info!("audio session ended");
-                self.active_session = None;
-                self.session.mark_disconnected();
-                self.last_failed_issue = Some(CompatibilityIssue::ConnectionFailed);
-                self.diagnostics = vec![diagnostic_for_issue(CompatibilityIssue::ConnectionFailed)];
-                self.status_text =
-                    "Audio session ended. Returned to retry-ready state.".to_string();
+                let _ = handle.close();
+                self.clear_active_with_retry_ready(
+                    "Pending audio session is already closed. Returned to retry-ready state."
+                        .to_string(),
+                    true,
+                    true,
+                );
             }
             Err(err) => {
-                warn!(error = %err, "audio session state check failed");
-                self.active_session = None;
-                self.session.mark_recoverable_error();
+                warn!(error = %err, "pending audio session open-state check failed");
+                let _ = handle.close();
                 self.last_failed_issue = Self::issue_from_error(&err);
-                self.diagnostics = vec![diagnostic_for_issue(CompatibilityIssue::ConnectionFailed)];
-                self.status_text = format!(
-                    "Audio session state check failed: {err}. Returned to retry-ready state."
+                self.clear_active_with_retry_ready(
+                    format!("Playback confirmation failed: {err}. Returned to retry-ready state."),
+                    true,
+                    true,
                 );
             }
         }

@@ -19,7 +19,9 @@ mod session;
 
 use std::cell::RefCell;
 
-use control::{AudioGateway, AudioSession, ProbeGateway, ReceiverControl};
+use control::{
+    AudioGateway, AudioOpenResult, AudioPlaybackStatus, AudioSession, ProbeGateway, ReceiverControl,
+};
 use diagnostics::PrototypeError;
 use domain::{CompatibilityIssue, DeviceSummary, ProbeReport, SessionState};
 use recent::RecentDevice;
@@ -88,18 +90,39 @@ fn no_compatible_report() -> ProbeReport {
     }
 }
 
-fn ready_control_with_device() -> ReceiverControl {
+fn ready_control_with_gateway(audio: &FakeAudioGateway) -> ReceiverControl {
     let mut control = ReceiverControl::new();
     let probe = successful_probe(ready_report(1), vec![paired_pixel()]);
     control.refresh_environment(&probe);
+    assert!(
+        audio.open_calls.borrow().is_empty(),
+        "refresh must not open audio sessions"
+    );
     control
 }
 
+fn ready_control_with_device() -> ReceiverControl {
+    let audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+    ready_control_with_gateway(&audio)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FakePlaybackStatus {
+    StreamingReady,
+    PendingVerification,
+    Closed,
+    Error,
+}
+
+#[derive(Debug)]
 enum FakeSessionPoll {
     Open,
     Closed,
     Error,
+    Pending,
+    Sequence(RefCell<Vec<FakePlaybackStatus>>),
 }
 
 #[derive(Debug)]
@@ -109,11 +132,55 @@ struct FakeAudioSession {
 }
 
 impl AudioSession for FakeAudioSession {
+    fn playback_status(&self) -> Result<AudioPlaybackStatus, PrototypeError> {
+        match &self.poll {
+            FakeSessionPoll::Open => Ok(AudioPlaybackStatus::StreamingReady),
+            FakeSessionPoll::Closed => Ok(AudioPlaybackStatus::Closed),
+            FakeSessionPoll::Error => Err(PrototypeError::WinRt("fake state failure".to_string())),
+            FakeSessionPoll::Pending => Ok(AudioPlaybackStatus::PendingVerification),
+            FakeSessionPoll::Sequence(statuses) => {
+                let mut statuses = statuses.borrow_mut();
+                let next = if statuses.len() > 1 {
+                    statuses.remove(0)
+                } else {
+                    *statuses.first().ok_or_else(|| {
+                        PrototypeError::WinRt("fake sequence exhausted".to_string())
+                    })?
+                };
+                match next {
+                    FakePlaybackStatus::StreamingReady => Ok(AudioPlaybackStatus::StreamingReady),
+                    FakePlaybackStatus::PendingVerification => {
+                        Ok(AudioPlaybackStatus::PendingVerification)
+                    }
+                    FakePlaybackStatus::Closed => Ok(AudioPlaybackStatus::Closed),
+                    FakePlaybackStatus::Error => {
+                        Err(PrototypeError::WinRt("fake state failure".to_string()))
+                    }
+                }
+            }
+        }
+    }
+
     fn is_open(&self) -> Result<bool, PrototypeError> {
-        match self.poll {
+        match &self.poll {
             FakeSessionPoll::Open => Ok(true),
             FakeSessionPoll::Closed => Ok(false),
             FakeSessionPoll::Error => Err(PrototypeError::WinRt("fake state failure".to_string())),
+            FakeSessionPoll::Pending => Ok(true),
+            FakeSessionPoll::Sequence(statuses) => {
+                let next = *statuses
+                    .borrow()
+                    .first()
+                    .ok_or_else(|| PrototypeError::WinRt("fake sequence exhausted".to_string()))?;
+                match next {
+                    FakePlaybackStatus::StreamingReady
+                    | FakePlaybackStatus::PendingVerification => Ok(true),
+                    FakePlaybackStatus::Closed => Ok(false),
+                    FakePlaybackStatus::Error => {
+                        Err(PrototypeError::WinRt("fake state failure".to_string()))
+                    }
+                }
+            }
         }
     }
 
@@ -126,32 +193,69 @@ impl AudioSession for FakeAudioSession {
     }
 }
 
+impl FakeAudioSession {
+    fn pending() -> Self {
+        Self {
+            poll: FakeSessionPoll::Pending,
+            close_error: None,
+        }
+    }
+
+    fn sequence(statuses: Vec<FakePlaybackStatus>) -> Self {
+        Self {
+            poll: FakeSessionPoll::Sequence(RefCell::new(statuses)),
+            close_error: None,
+        }
+    }
+}
+
 struct FakeAudioGateway {
-    result: RefCell<Result<Box<dyn AudioSession>, PrototypeError>>,
+    open_calls: RefCell<Vec<String>>,
+    open_results: RefCell<Vec<Result<AudioOpenResult, PrototypeError>>>,
 }
 
 impl FakeAudioGateway {
     fn succeeds_with(session: FakeAudioSession) -> Self {
         Self {
-            result: RefCell::new(Ok(Box::new(session))),
+            open_calls: RefCell::new(Vec::new()),
+            open_results: RefCell::new(vec![Ok(AudioOpenResult::Ready(Box::new(session)))]),
         }
     }
 
     fn fails_with(error: PrototypeError) -> Self {
         Self {
-            result: RefCell::new(Err(error)),
+            open_calls: RefCell::new(Vec::new()),
+            open_results: RefCell::new(vec![Err(error)]),
+        }
+    }
+
+    fn pending_with(session: FakeAudioSession) -> Self {
+        Self {
+            open_calls: RefCell::new(Vec::new()),
+            open_results: RefCell::new(vec![Ok(AudioOpenResult::PendingVerification(Box::new(
+                session,
+            )))]),
+        }
+    }
+
+    fn sequence(results: Vec<Result<AudioOpenResult, PrototypeError>>) -> Self {
+        Self {
+            open_calls: RefCell::new(Vec::new()),
+            open_results: RefCell::new(results),
         }
     }
 }
 
 impl AudioGateway for FakeAudioGateway {
-    fn open_audio_session(
-        &self,
-        _device_id: &str,
-    ) -> Result<Box<dyn AudioSession>, PrototypeError> {
-        self.result.replace(Err(PrototypeError::WinRt(
-            "fake audio gateway called more than once".to_string(),
-        )))
+    fn open_audio_session(&self, device_id: &str) -> Result<AudioOpenResult, PrototypeError> {
+        self.open_calls.borrow_mut().push(device_id.to_string());
+        let mut results = self.open_results.borrow_mut();
+        if results.is_empty() {
+            return Err(PrototypeError::WinRt(
+                "fake audio gateway opened more than expected".to_string(),
+            ));
+        }
+        results.remove(0)
     }
 }
 
@@ -177,8 +281,12 @@ fn receiver_control_initial_view_matches_startup_state() {
 fn refresh_environment_syncs_report_devices_and_ready_state() {
     let mut control = ReceiverControl::new();
     let probe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    let audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
 
     control.refresh_environment(&probe);
+    assert!(audio.open_calls.borrow().is_empty());
     let view = control.view();
 
     assert_eq!(view.state, SessionState::Ready);
@@ -188,10 +296,33 @@ fn refresh_environment_syncs_report_devices_and_ready_state() {
 }
 
 #[test]
+fn refresh_environment_does_not_open_audio_sessions_for_candidates() {
+    let mut control = ReceiverControl::new();
+    let probe = successful_probe(
+        ready_report(2),
+        vec![
+            paired_pixel(),
+            DeviceSummary {
+                id: "device-2".to_string(),
+                name: "Galaxy S24".to_string(),
+                is_paired: true,
+            },
+        ],
+    );
+    let audio = FakeAudioGateway::fails_with(PrototypeError::WinRt(
+        "refresh must not touch audio gateway".to_string(),
+    ));
+
+    control.refresh_environment(&probe);
+
+    assert!(audio.open_calls.borrow().is_empty());
+    assert_eq!(control.view().state, SessionState::Ready);
+}
+
+#[test]
 fn refresh_environment_surfaces_no_compatible_device_state() {
     let mut control = ReceiverControl::new();
     let probe = successful_probe(no_compatible_report(), Vec::new());
-
     control.refresh_environment(&probe);
     let view = control.view();
 
@@ -318,6 +449,130 @@ fn connect_success_updates_recent_device_view() {
 }
 
 #[test]
+fn connect_device_marks_streaming_only_after_recovered_playback_ready_session() {
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    let mut control = ready_control_with_gateway(&audio);
+
+    control.connect_device("device-1", &audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.retry_attempts, 0);
+    assert_eq!(view.status_text, "Streaming from Pixel 9.");
+}
+
+#[test]
+fn connect_device_keeps_connecting_when_audio_open_outcome_is_pending_verification() {
+    let audio = FakeAudioGateway::pending_with(FakeAudioSession::pending());
+    let mut control = ready_control_with_gateway(&audio);
+
+    control.connect_device("device-1", &audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Connecting);
+    assert_eq!(
+        view.status_text,
+        "Audio session opened. Waiting for playback verification."
+    );
+    assert!(view.awaiting_playback_confirmation);
+}
+
+#[test]
+fn poll_pending_session_promotes_to_streaming_after_positive_verification() {
+    let audio = FakeAudioGateway::pending_with(FakeAudioSession::sequence(vec![
+        FakePlaybackStatus::PendingVerification,
+        FakePlaybackStatus::StreamingReady,
+    ]));
+    let mut control = ready_control_with_gateway(&audio);
+
+    control.connect_device("device-1", &audio);
+    assert_eq!(control.view().state, SessionState::Connecting);
+
+    control.poll_active_session();
+    control.poll_active_session();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.status_text, "Streaming from Pixel 9.");
+    assert!(!view.awaiting_playback_confirmation);
+}
+
+#[test]
+fn poll_pending_session_failure_counts_toward_retry_budget() {
+    let audio = FakeAudioGateway::pending_with(FakeAudioSession::sequence(vec![
+        FakePlaybackStatus::PendingVerification,
+        FakePlaybackStatus::Closed,
+    ]));
+    let mut control = ready_control_with_gateway(&audio);
+
+    control.connect_device("device-1", &audio);
+    assert_eq!(control.view().retry_attempts, 0);
+
+    control.poll_active_session();
+    assert_eq!(control.view().state, SessionState::Connecting);
+
+    control.poll_active_session();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(view.retry_attempts, 1);
+    assert_eq!(
+        view.status_text,
+        "Audio session ended before verification. Returned to retry-ready state."
+    );
+}
+
+#[test]
+fn confirm_pending_playback_promotes_to_streaming_when_session_is_still_open() {
+    let audio = FakeAudioGateway::pending_with(FakeAudioSession::pending());
+    let mut control = ready_control_with_gateway(&audio);
+
+    control.connect_device("device-1", &audio);
+    control.confirm_pending_playback();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.status_text, "Streaming from Pixel 9.");
+}
+
+#[test]
+fn confirm_pending_playback_sets_skip_message_when_no_active_session() {
+    let mut control = ready_control_with_device();
+
+    control.confirm_pending_playback();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(
+        view.status_text,
+        "Confirm skipped: no pending audio session."
+    );
+}
+
+#[test]
+fn confirm_pending_playback_sets_skip_message_when_session_is_streaming() {
+    let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
+        poll: FakeSessionPoll::Open,
+        close_error: None,
+    });
+    let mut control = ready_control_with_gateway(&audio);
+    control.connect_device("device-1", &audio);
+    assert_eq!(control.view().state, SessionState::Streaming);
+
+    control.confirm_pending_playback();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(
+        view.status_text,
+        "Confirm skipped: no pending audio session."
+    );
+}
+
+#[test]
 fn connect_failure_preserves_previously_remembered_recent_device() {
     let mut control = ReceiverControl::new();
     control.remember_recent_device(RecentDevice {
@@ -357,10 +612,10 @@ fn connect_device_skips_unknown_device_and_keeps_ready_state() {
 
 #[test]
 fn connect_device_failure_returns_to_retry_ready_state() {
-    let mut control = ready_control_with_device();
     let audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
         CompatibilityIssue::ConnectionFailed,
     ));
+    let mut control = ready_control_with_gateway(&audio);
 
     control.connect_device("device-1", &audio);
     let view = control.view();
@@ -373,18 +628,40 @@ fn connect_device_failure_returns_to_retry_ready_state() {
 }
 
 #[test]
-fn retry_last_device_reuses_recent_device_and_marks_attempt_count() {
-    let mut control = ready_control_with_device();
-    let failing_audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
-        CompatibilityIssue::ConnectionFailed,
+fn connect_device_does_not_mark_streaming_when_audio_opens_without_playback() {
+    let failure = FakeAudioGateway::fails_with(PrototypeError::WinRt(
+        "AudioPlaybackConnection opened without playback readiness after 3 attempt(s)".to_string(),
     ));
-    control.connect_device("device-1", &failing_audio);
+    let mut control = ready_control_with_gateway(&failure);
 
-    let success_audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
-        poll: FakeSessionPoll::Open,
-        close_error: None,
-    });
-    control.retry_last_device(&success_audio);
+    control.connect_device("device-1", &failure);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(view.retry_attempts, 1);
+    assert!(
+        view.status_text
+            .contains("opened without playback readiness")
+    );
+    assert!(view.status_text.contains("after 3 attempt(s)"));
+    assert_eq!(view.diagnostics.len(), 1);
+    assert_eq!(view.diagnostics[0].title, "Connection failed");
+}
+
+#[test]
+fn retry_last_device_reuses_recent_device_and_marks_attempt_count() {
+    let failing_audio = FakeAudioGateway::sequence(vec![
+        Err(PrototypeError::Compatibility(
+            CompatibilityIssue::ConnectionFailed,
+        )),
+        Ok(AudioOpenResult::Ready(Box::new(FakeAudioSession {
+            poll: FakeSessionPoll::Open,
+            close_error: None,
+        }))),
+    ]);
+    let mut control = ready_control_with_gateway(&failing_audio);
+    control.connect_device("device-1", &failing_audio);
+    control.retry_last_device(&failing_audio);
     let view = control.view();
 
     assert_eq!(view.state, SessionState::Streaming);
@@ -397,16 +674,16 @@ fn retry_last_device_reuses_recent_device_and_marks_attempt_count() {
 
 #[test]
 fn retry_last_device_stops_after_three_connection_failures() {
-    let mut control = ready_control_with_device();
+    let failure = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+    let mut control = ready_control_with_gateway(&failure);
 
     for expected_attempt in 1..=3 {
-        let audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
-            CompatibilityIssue::ConnectionFailed,
-        ));
         if expected_attempt == 1 {
-            control.connect_device("device-1", &audio);
+            control.connect_device("device-1", &failure);
         } else {
-            control.retry_last_device(&audio);
+            control.retry_last_device(&failure);
         }
         assert_eq!(control.view().retry_attempts, expected_attempt);
     }
@@ -497,19 +774,19 @@ fn retry_last_device_prefers_remembered_recent_device_over_failed_manual_attempt
 
 #[test]
 fn retry_success_resets_failure_budget_for_next_failure() {
-    let mut control = ready_control_with_device();
-
-    let first_failure = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
-        CompatibilityIssue::ConnectionFailed,
-    ));
+    let first_failure = FakeAudioGateway::sequence(vec![
+        Err(PrototypeError::Compatibility(
+            CompatibilityIssue::ConnectionFailed,
+        )),
+        Ok(AudioOpenResult::Ready(Box::new(FakeAudioSession {
+            poll: FakeSessionPoll::Closed,
+            close_error: None,
+        }))),
+    ]);
+    let mut control = ready_control_with_gateway(&first_failure);
     control.connect_device("device-1", &first_failure);
     assert_eq!(control.view().retry_attempts, 1);
-
-    let retry_success = FakeAudioGateway::succeeds_with(FakeAudioSession {
-        poll: FakeSessionPoll::Closed,
-        close_error: None,
-    });
-    control.retry_last_device(&retry_success);
+    control.retry_last_device(&first_failure);
     let after_success = control.view();
     assert_eq!(after_success.retry_attempts, 2);
     assert_eq!(
@@ -520,10 +797,12 @@ fn retry_success_resets_failure_budget_for_next_failure() {
     control.poll_active_session();
     assert_eq!(control.view().state, SessionState::Ready);
 
-    let next_failure = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+    let reprobe = successful_probe(ready_report(1), vec![paired_pixel()]);
+    let refreshed_failure = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
         CompatibilityIssue::ConnectionFailed,
     ));
-    control.connect_device("device-1", &next_failure);
+    control.refresh_environment(&reprobe);
+    control.connect_device("device-1", &refreshed_failure);
     let after_new_failure = control.view();
 
     assert_eq!(after_new_failure.state, SessionState::Ready);
@@ -536,10 +815,10 @@ fn retry_success_resets_failure_budget_for_next_failure() {
 
 #[test]
 fn successful_refresh_clears_stale_failure_diagnostics_when_probe_has_no_issues() {
-    let mut control = ready_control_with_device();
     let failing_audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
         CompatibilityIssue::ConnectionFailed,
     ));
+    let mut control = ready_control_with_gateway(&failing_audio);
     control.connect_device("device-1", &failing_audio);
     assert_eq!(control.view().diagnostics.len(), 1);
 
@@ -553,18 +832,19 @@ fn successful_refresh_clears_stale_failure_diagnostics_when_probe_has_no_issues(
 
 #[test]
 fn successful_retry_clears_previous_failure_diagnostics() {
-    let mut control = ready_control_with_device();
-    let failing_audio = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
-        CompatibilityIssue::ConnectionFailed,
-    ));
+    let failing_audio = FakeAudioGateway::sequence(vec![
+        Err(PrototypeError::Compatibility(
+            CompatibilityIssue::ConnectionFailed,
+        )),
+        Ok(AudioOpenResult::Ready(Box::new(FakeAudioSession {
+            poll: FakeSessionPoll::Open,
+            close_error: None,
+        }))),
+    ]);
+    let mut control = ready_control_with_gateway(&failing_audio);
     control.connect_device("device-1", &failing_audio);
     assert_eq!(control.view().diagnostics.len(), 1);
-
-    let success_audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
-        poll: FakeSessionPoll::Open,
-        close_error: None,
-    });
-    control.retry_last_device(&success_audio);
+    control.retry_last_device(&failing_audio);
     let view = control.view();
 
     assert_eq!(view.state, SessionState::Streaming);
@@ -573,12 +853,12 @@ fn successful_retry_clears_previous_failure_diagnostics() {
 
 #[test]
 fn retry_pause_is_cleared_by_successful_refresh_and_retry_can_proceed() {
-    let mut control = ready_control_with_device();
+    let failure = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
+        CompatibilityIssue::ConnectionFailed,
+    ));
+    let mut control = ready_control_with_gateway(&failure);
 
     for expected_attempt in 1..=3 {
-        let failure = FakeAudioGateway::fails_with(PrototypeError::Compatibility(
-            CompatibilityIssue::ConnectionFailed,
-        ));
         if expected_attempt == 1 {
             control.connect_device("device-1", &failure);
         } else {
@@ -638,11 +918,11 @@ fn poll_active_session_keeps_streaming_when_audio_session_is_open() {
 
 #[test]
 fn poll_active_session_returns_to_ready_when_audio_session_closes() {
-    let mut control = ready_control_with_device();
     let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
         poll: FakeSessionPoll::Closed,
         close_error: None,
     });
+    let mut control = ready_control_with_gateway(&audio);
     control.connect_device("device-1", &audio);
 
     control.poll_active_session();
@@ -657,11 +937,11 @@ fn poll_active_session_returns_to_ready_when_audio_session_closes() {
 
 #[test]
 fn poll_active_session_error_returns_to_retry_ready_state() {
-    let mut control = ready_control_with_device();
     let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
         poll: FakeSessionPoll::Error,
         close_error: None,
     });
+    let mut control = ready_control_with_gateway(&audio);
     control.connect_device("device-1", &audio);
 
     control.poll_active_session();
@@ -676,11 +956,11 @@ fn poll_active_session_error_returns_to_retry_ready_state() {
 
 #[test]
 fn poll_active_session_error_uses_same_connection_failed_diagnostic_as_disconnect() {
-    let mut closed_control = ready_control_with_device();
     let closed_audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
         poll: FakeSessionPoll::Closed,
         close_error: None,
     });
+    let mut closed_control = ready_control_with_gateway(&closed_audio);
     closed_control.connect_device("device-1", &closed_audio);
     closed_control.poll_active_session();
     let closed_diag = closed_control
@@ -690,11 +970,11 @@ fn poll_active_session_error_uses_same_connection_failed_diagnostic_as_disconnec
         .next()
         .expect("closed poll should expose disconnect diagnostic");
 
-    let mut error_control = ready_control_with_device();
     let error_audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
         poll: FakeSessionPoll::Error,
         close_error: None,
     });
+    let mut error_control = ready_control_with_gateway(&error_audio);
     error_control.connect_device("device-1", &error_audio);
     error_control.poll_active_session();
     let error_diag = error_control
@@ -746,11 +1026,11 @@ fn disconnect_active_session_adds_user_diagnostic_and_keeps_retry_available() {
 
 #[test]
 fn disconnect_active_session_close_failure_keeps_streaming_state() {
-    let mut control = ready_control_with_device();
     let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
         poll: FakeSessionPoll::Open,
         close_error: Some("fake close failure"),
     });
+    let mut control = ready_control_with_gateway(&audio);
     control.connect_device("device-1", &audio);
 
     control.disconnect_active_session();
@@ -783,11 +1063,11 @@ fn probe_issues_are_exposed_as_diagnostic_entries() {
 
 #[test]
 fn refresh_environment_close_failure_keeps_existing_streaming_session() {
-    let mut control = ready_control_with_device();
     let audio = FakeAudioGateway::succeeds_with(FakeAudioSession {
         poll: FakeSessionPoll::Open,
         close_error: Some("fake close failure"),
     });
+    let mut control = ready_control_with_gateway(&audio);
     control.connect_device("device-1", &audio);
 
     let probe = successful_probe(ready_report(1), vec![paired_pixel()]);

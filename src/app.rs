@@ -77,6 +77,18 @@ fn persist_streaming_recent_device(
     Ok(true)
 }
 
+fn persist_streaming_recent_device_on_transition(
+    previous_state: SessionState,
+    view: &ReceiverView,
+    recent_store: &RecentDeviceStore,
+) -> Result<bool, PrototypeError> {
+    if previous_state == SessionState::Streaming {
+        return Ok(false);
+    }
+
+    persist_streaming_recent_device(view, recent_store)
+}
+
 impl BluetoothReceiverApp {
     pub fn new(
         tray_receiver: Option<std::sync::mpsc::Receiver<crate::tray::TrayCommand>>,
@@ -162,10 +174,17 @@ impl BluetoothReceiverApp {
             &mut self.control,
             &self.probe_gateway,
         );
+        let previous_state = self.control.view().state;
         self.control.poll_active_session();
+        let polled_view = self.control.view();
+        let _ = persist_streaming_recent_device_on_transition(
+            previous_state,
+            &polled_view,
+            &self.recent_store,
+        );
 
         let tray_active = self.tray_active();
-        let view = self.control.view();
+        let view = polled_view;
         let devices = view.devices.clone();
         let actions = components::render_console(ui, &view, tray_active);
 
@@ -179,6 +198,11 @@ impl BluetoothReceiverApp {
         }
         if actions.disconnect_clicked {
             self.control.disconnect_active_session();
+        }
+        if actions.confirm_playback_clicked {
+            self.control.confirm_pending_playback();
+            let updated_view = self.control.view();
+            let _ = persist_streaming_recent_device(&updated_view, &self.recent_store);
         }
         if actions.hide_clicked {
             ui.ctx()
@@ -224,8 +248,13 @@ impl eframe::App for BluetoothReceiverApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{persist_streaming_recent_device, run_startup_refresh_once, should_hide_to_tray};
-    use crate::control::{ProbeGateway, ReceiverControl};
+    use super::{
+        persist_streaming_recent_device, persist_streaming_recent_device_on_transition,
+        run_startup_refresh_once, should_hide_to_tray,
+    };
+    use crate::control::{
+        AudioGateway, AudioOpenResult, AudioPlaybackStatus, ProbeGateway, ReceiverControl,
+    };
     use crate::diagnostics::PrototypeError;
     use crate::domain::{DeviceSummary, ProbeReport, SessionState};
     use crate::recent::{RecentDevice, RecentDeviceStore};
@@ -244,6 +273,30 @@ mod tests {
         fn run_startup_probe(&self) -> Result<(ProbeReport, Vec<DeviceSummary>), PrototypeError> {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok((self.report.clone(), self.devices.clone()))
+        }
+    }
+
+    struct FakeAudioGateway;
+
+    struct FakeAudioSession;
+
+    impl crate::control::AudioSession for FakeAudioSession {
+        fn playback_status(&self) -> Result<AudioPlaybackStatus, PrototypeError> {
+            Ok(AudioPlaybackStatus::StreamingReady)
+        }
+
+        fn is_open(&self) -> Result<bool, PrototypeError> {
+            Ok(true)
+        }
+
+        fn close(&mut self) -> Result<(), PrototypeError> {
+            Ok(())
+        }
+    }
+
+    impl AudioGateway for FakeAudioGateway {
+        fn open_audio_session(&self, _device_id: &str) -> Result<AudioOpenResult, PrototypeError> {
+            Ok(AudioOpenResult::Ready(Box::new(FakeAudioSession)))
         }
     }
 
@@ -308,6 +361,7 @@ mod tests {
             }],
             recent_device_name: Some("Pixel 9".to_string()),
             recommended_device_id: Some("device-1".to_string()),
+            awaiting_playback_confirmation: false,
         };
 
         let persisted = persist_streaming_recent_device(&view, &store)
@@ -343,6 +397,7 @@ mod tests {
             }],
             recent_device_name: Some("Pixel 9".to_string()),
             recommended_device_id: Some("device-1".to_string()),
+            awaiting_playback_confirmation: false,
         };
 
         let persisted = persist_streaming_recent_device(&view, &store)
@@ -353,5 +408,47 @@ mod tests {
             store.load().expect("missing file should not be fatal"),
             None
         );
+    }
+
+    #[test]
+    fn persist_streaming_recent_device_on_transition_saves_only_when_entering_streaming() {
+        let path = temp_recent_path("app-recent-device-transition");
+        let store = RecentDeviceStore::new(path.clone());
+        let view = crate::control::ReceiverView {
+            state: SessionState::Streaming,
+            status_text: "Streaming from Pixel 9.".to_string(),
+            retry_attempts: 0,
+            probe_report: None,
+            diagnostics: Vec::new(),
+            devices: vec![DeviceSummary {
+                id: "device-1".to_string(),
+                name: "Pixel 9".to_string(),
+                is_paired: true,
+            }],
+            recent_device_name: Some("Pixel 9".to_string()),
+            recommended_device_id: Some("device-1".to_string()),
+            awaiting_playback_confirmation: false,
+        };
+
+        let persisted =
+            persist_streaming_recent_device_on_transition(SessionState::Connecting, &view, &store)
+                .expect("transition into streaming should persist");
+        assert!(persisted);
+
+        let skipped =
+            persist_streaming_recent_device_on_transition(SessionState::Streaming, &view, &store)
+                .expect("already-streaming should skip duplicate persist");
+        assert!(!skipped);
+
+        let loaded = store.load().expect("saved recent device should load");
+        assert_eq!(
+            loaded,
+            Some(RecentDevice {
+                id: "device-1".to_string(),
+                name: "Pixel 9".to_string(),
+            })
+        );
+
+        let _ = fs::remove_file(path);
     }
 }

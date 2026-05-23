@@ -22,6 +22,16 @@ impl ActionSet {
             hide_enabled: tray_active,
         }
     }
+
+    pub fn for_view(view: &ReceiverView, tray_active: bool) -> Self {
+        Self {
+            refresh_enabled: true,
+            retry_enabled: !view.awaiting_playback_confirmation,
+            disconnect_enabled: view.state == SessionState::Streaming
+                || view.awaiting_playback_confirmation,
+            hide_enabled: tray_active,
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +39,7 @@ pub struct UiActions {
     pub refresh_clicked: bool,
     pub retry_clicked: bool,
     pub disconnect_clicked: bool,
+    pub confirm_playback_clicked: bool,
     pub hide_clicked: bool,
     pub connect_device_index: Option<usize>,
 }
@@ -161,7 +172,7 @@ fn render_action_row(
     tray_active: bool,
     actions: &mut UiActions,
 ) {
-    let enabled = ActionSet::for_state(view.state, tray_active);
+    let enabled = ActionSet::for_view(view, tray_active);
     let primary = copy::primary_action_label(view.state);
 
     ui.add_space(14.0);
@@ -187,6 +198,15 @@ fn render_action_row(
             button_kind(primary, copy::ACTION_DISCONNECT),
             enabled.disconnect_enabled,
         );
+        if view.awaiting_playback_confirmation {
+            actions.confirm_playback_clicked = branded_button(
+                ui,
+                theme,
+                copy::ACTION_CONFIRM_PLAYBACK,
+                button_kind(primary, copy::ACTION_CONFIRM_PLAYBACK),
+                true,
+            );
+        }
         actions.hide_clicked = branded_button(
             ui,
             theme,
@@ -195,6 +215,36 @@ fn render_action_row(
             enabled.hide_enabled,
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ActionSet;
+    use crate::control::ReceiverView;
+    use crate::domain::SessionState;
+
+    fn base_view(state: SessionState, awaiting_playback_confirmation: bool) -> ReceiverView {
+        ReceiverView {
+            state,
+            status_text: String::new(),
+            retry_attempts: 0,
+            probe_report: None,
+            diagnostics: Vec::new(),
+            devices: Vec::new(),
+            recent_device_name: None,
+            recommended_device_id: None,
+            awaiting_playback_confirmation,
+        }
+    }
+
+    #[test]
+    fn pending_view_disables_retry_and_allows_disconnect() {
+        let view = base_view(SessionState::Connecting, true);
+        let actions = ActionSet::for_view(&view, false);
+
+        assert!(!actions.retry_enabled);
+        assert!(actions.disconnect_enabled);
+    }
 }
 
 fn render_device_section(
