@@ -17,4 +17,8 @@ windows = { version = "0.62.2", features = [
     "Foundation",
     "Media_Audio",
     "System_Profile",
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
 ] }
