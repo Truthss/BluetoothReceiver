@@ -34,6 +34,21 @@ struct FakeProbeGateway {
 }
 
 impl ProbeGateway for FakeProbeGateway {
+    fn run_compatibility_probe(&self) -> Result<ProbeReport, PrototypeError> {
+        if let Some(issue) = self.compatibility_error {
+            Err(PrototypeError::Compatibility(issue))
+        } else {
+            Ok(self
+                .report
+                .clone()
+                .expect("fake probe needs report when no error is set"))
+        }
+    }
+
+    fn discover_candidate_devices(&self) -> Result<Vec<DeviceSummary>, PrototypeError> {
+        Ok(self.devices.clone())
+    }
+
     fn run_startup_probe(&self) -> Result<(ProbeReport, Vec<DeviceSummary>), PrototypeError> {
         if let Some(issue) = self.compatibility_error {
             Err(PrototypeError::Compatibility(issue))

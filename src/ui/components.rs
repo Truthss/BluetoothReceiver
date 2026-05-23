@@ -143,7 +143,11 @@ fn render_status_panel(ui: &mut egui::Ui, theme: &UiTheme, view: &ReceiverView) 
                     .color(theme.body.color()),
             );
 
-            if let Some(name) = &view.recent_device_name {
+            if should_render_recent_device(view) {
+                let name = view
+                    .recent_device_name
+                    .as_deref()
+                    .expect("recent device should exist when rendered");
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.label(
@@ -163,6 +167,11 @@ fn render_status_panel(ui: &mut egui::Ui, theme: &UiTheme, view: &ReceiverView) 
                 });
             }
         });
+}
+
+fn should_render_recent_device(view: &ReceiverView) -> bool {
+    view.recent_device_name.is_some()
+        && (view.state == SessionState::Streaming || view.recommended_device_id.is_some())
 }
 
 fn render_action_row(
@@ -233,6 +242,7 @@ mod tests {
             devices: Vec::new(),
             recent_device_name: None,
             recommended_device_id: None,
+            connection_actions_enabled: true,
             awaiting_playback_confirmation,
         }
     }
@@ -265,7 +275,7 @@ fn render_device_section(
         return;
     }
 
-    let connect_enabled = view.state == SessionState::Ready;
+    let connect_enabled = view.state == SessionState::Ready && view.connection_actions_enabled;
     for (index, device) in view.devices.iter().enumerate() {
         let is_recent = view.recommended_device_id.as_deref() == Some(device.id.as_str());
         let row_clicked = render_device_row(

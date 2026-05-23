@@ -48,6 +48,18 @@ impl PrototypeSession {
         };
     }
 
+    pub fn sync_from_compatibility_probe(&mut self, report: &ProbeReport) {
+        self.devices.clear();
+        self.selected_device_id = None;
+        self.state = match report.state {
+            SessionState::Unsupported => SessionState::Unsupported,
+            SessionState::BluetoothDisabled => SessionState::BluetoothDisabled,
+            SessionState::NoCompatibleDevice => SessionState::NoCompatibleDevice,
+            SessionState::Ready => SessionState::Ready,
+            _ => SessionState::Ready,
+        };
+    }
+
     pub fn begin_connect(&mut self, device_id: &str) -> bool {
         if self.state != SessionState::Ready {
             return false;

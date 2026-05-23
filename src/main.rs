@@ -11,7 +11,7 @@ mod session;
 mod tray;
 mod ui;
 
-use app::{BluetoothReceiverApp, install_app_fonts};
+use app::BluetoothReceiverApp;
 use diagnostics::init_logging;
 use perf::PerfArgMatch;
 use std::time::Instant;
@@ -58,16 +58,10 @@ fn main() -> eframe::Result {
         "BluetoothReceiver",
         options,
         Box::new(move |cc| {
-            install_app_fonts(&cc.egui_ctx);
+            app::install_app_fonts(&cc.egui_ctx, false);
             install_visual_theme(&cc.egui_ctx);
-            let (tray_sender, tray_receiver) = std::sync::mpsc::channel();
-            #[cfg(target_os = "windows")]
-            let tray_runtime = tray::TrayRuntime::new(tray_sender, cc.egui_ctx.clone()).ok();
-            Ok(Box::new(BluetoothReceiverApp::new(
-                Some(tray_receiver),
-                #[cfg(target_os = "windows")]
-                tray_runtime,
-            )))
+            let _ = cc;
+            Ok(Box::new(BluetoothReceiverApp::new()))
         }),
     )
 }

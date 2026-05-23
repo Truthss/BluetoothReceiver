@@ -8,12 +8,14 @@ use crate::domain::{
     CompatibilityIssue, ConnectionAttempt, DeviceSummary, DiagnosticEntry, ProbeReport,
     RetryDecision, RetryPolicy, SessionState,
 };
-use crate::probe::run_startup_probe;
+use crate::probe::{discover_startup_candidates, finalize_probe_report, run_compatibility_probe, run_startup_probe};
 use crate::recent::RecentDevice;
 use crate::session::PrototypeSession;
 use tracing::{info, warn};
 
 pub trait ProbeGateway {
+    fn run_compatibility_probe(&self) -> Result<ProbeReport, PrototypeError>;
+    fn discover_candidate_devices(&self) -> Result<Vec<DeviceSummary>, PrototypeError>;
     fn run_startup_probe(&self) -> Result<(ProbeReport, Vec<DeviceSummary>), PrototypeError>;
 }
 
@@ -21,6 +23,14 @@ pub trait ProbeGateway {
 pub struct WindowsProbeGateway;
 
 impl ProbeGateway for WindowsProbeGateway {
+    fn run_compatibility_probe(&self) -> Result<ProbeReport, PrototypeError> {
+        run_compatibility_probe()
+    }
+
+    fn discover_candidate_devices(&self) -> Result<Vec<DeviceSummary>, PrototypeError> {
+        discover_startup_candidates()
+    }
+
     fn run_startup_probe(&self) -> Result<(ProbeReport, Vec<DeviceSummary>), PrototypeError> {
         run_startup_probe()
     }
@@ -94,6 +104,7 @@ pub struct ReceiverView {
     pub devices: Vec<DeviceSummary>,
     pub recent_device_name: Option<String>,
     pub recommended_device_id: Option<String>,
+    pub connection_actions_enabled: bool,
     pub awaiting_playback_confirmation: bool,
 }
 
@@ -162,6 +173,7 @@ impl ReceiverControl {
                 .as_ref()
                 .map(|device| device.name.clone()),
             recommended_device_id,
+            connection_actions_enabled: true,
             awaiting_playback_confirmation: matches!(
                 self.active_session,
                 Some(ActiveSession::Pending { .. })
@@ -345,6 +357,103 @@ impl ReceiverControl {
                 warn!(error = %err, "environment refresh failed");
                 self.converge_after_probe_failure();
                 self.status_text = format!("Probe failed: {err}");
+                if let Some(issue) = Self::issue_from_error(&err) {
+                    self.diagnostics = vec![diagnostic_for_issue(issue)];
+                }
+            }
+        }
+    }
+
+    pub fn refresh_compatibility_environment<P: ProbeGateway>(&mut self, probe_gateway: &P) {
+        info!("refreshing compatibility environment");
+        match probe_gateway.run_compatibility_probe() {
+            Ok(report) => {
+                info!(
+                    state = report.state.label(),
+                    issue_count = report.issues.len(),
+                    "compatibility environment refresh complete"
+                );
+                self.consecutive_failures = 0;
+                self.retry_attempts_display = 0;
+                self.last_failed_issue = None;
+                self.session.sync_from_compatibility_probe(&report);
+                self.probe_report = Some(report.clone());
+                self.diagnostics = report
+                    .issues
+                    .iter()
+                    .copied()
+                    .map(diagnostic_for_issue)
+                    .collect();
+                self.devices.clear();
+                self.status_text = match report.state {
+                    SessionState::Ready => {
+                        "Compatibility probe complete. Refresh to scan paired phones."
+                            .to_string()
+                    }
+                    _ => "Compatibility probe complete.".to_string(),
+                };
+            }
+            Err(err) => {
+                warn!(error = %err, "compatibility environment refresh failed");
+                self.converge_after_probe_failure();
+                self.status_text = format!("Probe failed: {err}");
+                if let Some(issue) = Self::issue_from_error(&err) {
+                    self.diagnostics = vec![diagnostic_for_issue(issue)];
+                }
+            }
+        }
+    }
+
+    pub fn discover_environment_devices<P: ProbeGateway>(&mut self, probe_gateway: &P) {
+        let Some(existing_report) = self.probe_report.clone() else {
+            self.status_text = "Device scan skipped: run compatibility probe first.".to_string();
+            return;
+        };
+        if existing_report.state != SessionState::Ready {
+            self.status_text = "Device scan skipped: environment is not ready.".to_string();
+            return;
+        }
+
+        info!("discovering environment devices");
+        match probe_gateway.discover_candidate_devices() {
+            Ok(devices) => {
+                let report = finalize_probe_report(existing_report, &devices);
+                self.consecutive_failures = 0;
+                self.retry_attempts_display = 0;
+                self.last_failed_issue = None;
+                self.session.sync_from_probe(&report, devices.clone());
+                self.probe_report = Some(report.clone());
+                self.diagnostics = report
+                    .issues
+                    .iter()
+                    .copied()
+                    .map(diagnostic_for_issue)
+                    .collect();
+                self.devices = devices;
+                self.status_text =
+                    format!("Probe complete: {} candidate device(s).", self.devices.len());
+                if let Some(recent) = &self.recent_device {
+                    if self
+                        .devices
+                        .iter()
+                        .any(|device| device.id == recent.id && device.is_paired)
+                    {
+                        self.status_text = format!(
+                            "{} Recent device {} is ready.",
+                            self.status_text, recent.name
+                        );
+                    }
+                }
+            }
+            Err(err) => {
+                warn!(error = %err, "environment device discovery failed");
+                self.devices.clear();
+                self.session.sync_from_compatibility_probe(
+                    self.probe_report
+                        .as_ref()
+                        .expect("compatibility probe report should exist"),
+                );
+                self.status_text = format!("Device scan failed: {err}");
                 if let Some(issue) = Self::issue_from_error(&err) {
                     self.diagnostics = vec![diagnostic_for_issue(issue)];
                 }

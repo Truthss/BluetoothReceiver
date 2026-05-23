@@ -1,4 +1,7 @@
 use std::{
+    cell::RefCell,
+    collections::HashMap,
+    io::Write,
     thread,
     time::{Duration, Instant},
 };
@@ -26,12 +29,52 @@ const DEFAULT_SESSION_PROBE_CONFIG: session_probe::SessionProbeConfig =
         sample_interval: Duration::from_millis(150),
     };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioOpenAttemptMetrics {
+    pub attempt_index: u8,
+    pub baseline_probe_ms: u128,
+    pub create_connection_ms: u128,
+    pub start_async_ms: u128,
+    pub open_async_ms: u128,
+    pub wait_opened_ms: u128,
+    pub total_until_opened_ms: u128,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioOpenMetrics {
+    pub attempt_count: u8,
+    pub recovery_count: u8,
+    pub recovery_delay_ms: u128,
+    pub readiness_probe_ms: Option<u128>,
+    pub returned_pending_verification: bool,
+    pub attempts: Vec<AudioOpenAttemptMetrics>,
+}
+
 pub struct AudioSessionHandle {
     connection: AudioPlaybackConnection,
     device_id: String,
     attempt_index: u8,
     endpoint_activity_baseline: session_probe::EndpointActivityBaseline,
     state_changed_token: Option<i64>,
+    cleanup_mode: CleanupMode,
+    open_metrics: AudioOpenMetrics,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CleanupMode {
+    Full,
+    SessionOnly,
+}
+
+struct PreparedAudioConnection {
+    connection: AudioPlaybackConnection,
+    device_id: String,
+    state_changed_token: i64,
+}
+
+thread_local! {
+    static PREPARED_AUDIO_CONNECTIONS: RefCell<HashMap<String, PreparedAudioConnection>> =
+        RefCell::new(HashMap::new());
 }
 
 pub enum AudioOpenOutcome {
@@ -67,6 +110,21 @@ impl Default for OpenStateWaitConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ReadyWaitConfig {
+    timeout: Duration,
+    poll_interval: Duration,
+}
+
+impl Default for ReadyWaitConfig {
+    fn default() -> Self {
+        Self {
+            timeout: Duration::from_secs(2),
+            poll_interval: Duration::from_millis(50),
+        }
+    }
+}
+
 impl AudioSessionHandle {
     pub fn current_state(&self) -> Result<AudioPlaybackConnectionState, PrototypeError> {
         self.connection.State().map_err(|err| {
@@ -79,7 +137,10 @@ impl AudioSessionHandle {
             device_id = self.device_id.as_str(),
             "closing audio playback connection"
         );
-        remove_handler_then_close(&self.connection, self.state_changed_token)
+        match self.cleanup_mode {
+            CleanupMode::Full => remove_handler_then_close(&self.connection, self.state_changed_token),
+            CleanupMode::SessionOnly => close_connection_only(&self.connection),
+        }
     }
 
     pub fn playback_verification_status(
@@ -91,6 +152,10 @@ impl AudioSessionHandle {
 
         let readiness = verify_playback_readiness(self)?;
         map_playback_readiness_to_verification_status(self.device_id.as_str(), readiness)
+    }
+
+    pub fn open_metrics(&self) -> &AudioOpenMetrics {
+        &self.open_metrics
     }
 }
 
@@ -194,6 +259,12 @@ fn close_without_handler_cleanup(connection: &AudioPlaybackConnection) {
     let _ = connection.Close();
 }
 
+fn close_connection_only(connection: &AudioPlaybackConnection) -> Result<(), PrototypeError> {
+    connection.Close().map_err(|err| {
+        PrototypeError::WinRt(format!("AudioPlaybackConnection::Close failed: {err}"))
+    })
+}
+
 fn attempt_label_for_index(attempt_index: u8) -> &'static str {
     if attempt_index == 1 {
         "initial"
@@ -274,7 +345,7 @@ fn start_audio_connection(
     device_id: &str,
     attempt_label: &str,
     connection: &AudioPlaybackConnection,
-) -> Result<(), PrototypeError> {
+) -> Result<u128, PrototypeError> {
     let stage_started_at = Instant::now();
     info!(
         device_id,
@@ -287,7 +358,7 @@ fn start_audio_connection(
         PrototypeError::WinRt(format!("AudioPlaybackConnection::StartAsync failed: {err}"))
     })?;
     log_stage_finished(device_id, attempt_label, "StartAsync", stage_started_at);
-    Ok(())
+    Ok(stage_started_at.elapsed().as_millis())
 }
 
 fn log_state_after_start(
@@ -313,7 +384,7 @@ fn open_audio_connection(
     device_id: &str,
     attempt_label: &str,
     connection: &AudioPlaybackConnection,
-) -> Result<(), PrototypeError> {
+) -> Result<u128, PrototypeError> {
     let stage_started_at = Instant::now();
     info!(
         device_id,
@@ -337,7 +408,8 @@ fn open_audio_connection(
     );
     map_open_result_status(status, &extended_error).inspect_err(|err| {
         warn!(device_id, error = %err, "audio playback connection open was not successful");
-    })
+    })?;
+    Ok(stage_started_at.elapsed().as_millis())
 }
 
 fn wait_for_opened_state(
@@ -382,8 +454,9 @@ fn wait_for_opened_state(
 
 fn wait_until_audio_connection_opened(
     connection: &AudioPlaybackConnection,
-) -> Result<AudioPlaybackConnectionState, PrototypeError> {
-    wait_for_opened_state(
+) -> Result<(AudioPlaybackConnectionState, u128), PrototypeError> {
+    let started_at = Instant::now();
+    let state = wait_for_opened_state(
         || {
             connection.State().map_err(|err| {
                 PrototypeError::WinRt(format!(
@@ -392,13 +465,38 @@ fn wait_until_audio_connection_opened(
             })
         },
         OpenStateWaitConfig::default(),
-    )
+    )?;
+    Ok((state, started_at.elapsed().as_millis()))
+}
+
+fn wait_until_ready(
+    mut is_ready: impl FnMut() -> Result<bool, PrototypeError>,
+    config: ReadyWaitConfig,
+) -> Result<bool, PrototypeError> {
+    let started_at = Instant::now();
+
+    loop {
+        if is_ready()? {
+            return Ok(true);
+        }
+
+        if started_at.elapsed() >= config.timeout {
+            return Ok(false);
+        }
+
+        let remaining = config.timeout.saturating_sub(started_at.elapsed());
+        if config.poll_interval.is_zero() {
+            continue;
+        }
+        let sleep_for = config.poll_interval.min(remaining);
+        thread::sleep(sleep_for);
+    }
 }
 
 fn open_audio_connection_once(
     device_id: &str,
     attempt_index: u8,
-) -> Result<AudioSessionHandle, PrototypeError> {
+) -> Result<(AudioSessionHandle, AudioOpenAttemptMetrics), PrototypeError> {
     let attempt_label = attempt_label_for_index(attempt_index);
     let full_started_at = Instant::now();
     info!(
@@ -406,28 +504,33 @@ fn open_audio_connection_once(
         attempt_label, "creating audio playback connection"
     );
 
+    let baseline_started_at = Instant::now();
     let endpoint_activity_baseline = session_probe::read_endpoint_activity_baseline()?;
+    let baseline_probe_ms = baseline_started_at.elapsed().as_millis();
 
-    let stage_started_at = Instant::now();
+    let create_started_at = Instant::now();
     let connection = create_audio_connection(device_id)?;
+    let create_connection_ms = create_started_at.elapsed().as_millis();
     log_stage_finished(
         device_id,
         attempt_label,
         "TryCreateFromId",
-        stage_started_at,
+        create_started_at,
     );
 
     let state_changed_token =
         register_state_changed_handler(device_id, attempt_index, attempt_label, &connection)
             .inspect_err(|_| close_without_handler_cleanup(&connection))
             .map(Some)?;
-    let current_state = match (|| -> Result<AudioPlaybackConnectionState, PrototypeError> {
-        start_audio_connection(device_id, attempt_label, &connection)?;
+    let (current_state, start_async_ms, open_async_ms, wait_opened_ms) =
+        match (|| -> Result<(AudioPlaybackConnectionState, u128, u128, u128), PrototypeError> {
+            let start_async_ms = start_audio_connection(device_id, attempt_label, &connection)?;
         log_state_after_start(device_id, attempt_label, &connection)?;
-        open_audio_connection(device_id, attempt_label, &connection)?;
-        wait_until_audio_connection_opened(&connection)
-    })() {
-        Ok(current_state) => current_state,
+            let open_async_ms = open_audio_connection(device_id, attempt_label, &connection)?;
+            let (current_state, wait_opened_ms) = wait_until_audio_connection_opened(&connection)?;
+            Ok((current_state, start_async_ms, open_async_ms, wait_opened_ms))
+        })() {
+        Ok(metrics) => metrics,
         Err(error) => {
             if let Err(cleanup_error) = remove_handler_then_close(&connection, state_changed_token)
             {
@@ -450,13 +553,253 @@ fn open_audio_connection_once(
         "audio playback connection ready"
     );
 
-    Ok(AudioSessionHandle {
+    let attempt_metrics = AudioOpenAttemptMetrics {
+        attempt_index,
+        baseline_probe_ms,
+        create_connection_ms,
+        start_async_ms,
+        open_async_ms,
+        wait_opened_ms,
+        total_until_opened_ms: full_started_at.elapsed().as_millis(),
+    };
+
+    Ok((
+        AudioSessionHandle {
+            connection,
+            device_id: device_id.to_string(),
+            attempt_index,
+            endpoint_activity_baseline,
+            state_changed_token,
+            cleanup_mode: CleanupMode::Full,
+            open_metrics: AudioOpenMetrics {
+                attempt_count: 0,
+                recovery_count: 0,
+                recovery_delay_ms: 0,
+                readiness_probe_ms: None,
+                returned_pending_verification: false,
+                attempts: Vec::new(),
+            },
+        },
+        attempt_metrics,
+    ))
+}
+
+fn prepare_audio_connection(device_id: &str) -> Result<PreparedAudioConnection, PrototypeError> {
+    let started_at = Instant::now();
+    info!(device_id, "preparing audio playback connection");
+    trace_prepare_breadcrumb(device_id, "prepare:start");
+
+    trace_prepare_breadcrumb(device_id, "prepare:before_create");
+    let connection = create_audio_connection(device_id)?;
+    trace_prepare_breadcrumb(device_id, "prepare:after_create");
+    let state_changed_token =
+        register_state_changed_handler(device_id, 0, "prepared", &connection)
+            .inspect_err(|_| close_without_handler_cleanup(&connection))?;
+    trace_prepare_breadcrumb(device_id, "prepare:after_register_handler");
+
+    let prepare_result = (|| -> Result<(), PrototypeError> {
+        trace_prepare_breadcrumb(device_id, "prepare:before_start");
+        let _ = start_audio_connection(device_id, "prepared", &connection)?;
+        trace_prepare_breadcrumb(device_id, "prepare:after_start");
+        log_state_after_start(device_id, "prepared", &connection)?;
+        trace_prepare_breadcrumb(device_id, "prepare:after_state_log");
+        let _ = open_audio_connection(device_id, "prepared", &connection)?;
+        trace_prepare_breadcrumb(device_id, "prepare:after_open");
+        let _ = wait_until_audio_connection_opened(&connection)?;
+        trace_prepare_breadcrumb(device_id, "prepare:after_wait_opened");
+        Ok(())
+    })();
+
+    if let Err(err) = prepare_result {
+        if let Err(cleanup_err) = remove_handler_then_close(&connection, Some(state_changed_token)) {
+            warn!(
+                device_id,
+                error = %cleanup_err,
+                "prepared audio playback connection cleanup failed after prepare error"
+            );
+        }
+        return Err(err);
+    }
+
+    info!(
+        device_id,
+        total_elapsed_ms = started_at.elapsed().as_millis(),
+        "prepared audio playback connection ready"
+    );
+    trace_prepare_breadcrumb(device_id, "prepare:done");
+
+    Ok(PreparedAudioConnection {
         connection,
         device_id: device_id.to_string(),
-        attempt_index,
-        endpoint_activity_baseline,
         state_changed_token,
     })
+}
+
+fn trace_prepare_breadcrumb(device_id: &str, step: &str) {
+    if std::env::var_os("BLUETOOTH_RECEIVER_PERF_TRACE").is_none() {
+        return;
+    }
+
+    let _ = std::fs::create_dir_all("target/perf");
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("target/perf/perf-trace.log")
+    else {
+        return;
+    };
+    let _ = writeln!(file, "{device_id}:{step}");
+}
+
+fn dispose_prepared_audio_connection(prepared: PreparedAudioConnection) {
+    info!(
+        device_id = prepared.device_id.as_str(),
+        "disposing prepared audio playback connection"
+    );
+    if let Err(err) = remove_handler_then_close(&prepared.connection, Some(prepared.state_changed_token))
+    {
+        warn!(
+            device_id = prepared.device_id.as_str(),
+            error = %err,
+            "prepared audio playback connection dispose failed"
+        );
+    }
+}
+
+fn open_prepared_audio_connection_once(
+    prepared: PreparedAudioConnection,
+    attempt_index: u8,
+) -> Result<(AudioSessionHandle, AudioOpenAttemptMetrics), PrototypeError> {
+    let device_id = prepared.device_id.as_str();
+    let attempt_label = "prepared";
+    let full_started_at = Instant::now();
+    info!(
+        device_id,
+        attempt_index,
+        attempt_label,
+        "opening prepared audio playback connection"
+    );
+
+    let baseline_started_at = Instant::now();
+    let endpoint_activity_baseline = session_probe::read_endpoint_activity_baseline()?;
+    let baseline_probe_ms = baseline_started_at.elapsed().as_millis();
+
+    let (current_state, wait_opened_ms) = wait_until_audio_connection_opened(&prepared.connection)?;
+
+    info!(
+        device_id,
+        attempt_index,
+        attempt_label,
+        ?current_state,
+        total_elapsed_ms = full_started_at.elapsed().as_millis(),
+        "prepared audio playback connection opened"
+    );
+
+    let attempt_metrics = AudioOpenAttemptMetrics {
+        attempt_index,
+        baseline_probe_ms,
+        create_connection_ms: 0,
+        start_async_ms: 0,
+        open_async_ms: 0,
+        wait_opened_ms,
+        total_until_opened_ms: full_started_at.elapsed().as_millis(),
+    };
+
+    Ok((
+        AudioSessionHandle {
+            connection: prepared.connection,
+            device_id: prepared.device_id,
+            attempt_index,
+            endpoint_activity_baseline,
+            state_changed_token: Some(prepared.state_changed_token),
+            cleanup_mode: CleanupMode::Full,
+            open_metrics: AudioOpenMetrics {
+                attempt_count: 0,
+                recovery_count: 0,
+                recovery_delay_ms: 0,
+                readiness_probe_ms: None,
+                returned_pending_verification: false,
+                attempts: Vec::new(),
+            },
+        },
+        attempt_metrics,
+    ))
+}
+
+pub fn clear_prepared_audio_connections() {
+    PREPARED_AUDIO_CONNECTIONS.with(|registry| {
+        let stale = registry
+            .borrow_mut()
+            .drain()
+            .map(|(_, prepared)| prepared)
+            .collect::<Vec<_>>();
+        for prepared in stale {
+            dispose_prepared_audio_connection(prepared);
+        }
+    });
+}
+
+pub fn rebuild_prepared_audio_connections(device_ids: &[String]) {
+    clear_prepared_audio_connections();
+    PREPARED_AUDIO_CONNECTIONS.with(|registry| {
+        let mut registry = registry.borrow_mut();
+        for device_id in device_ids {
+            match prepare_audio_connection(device_id) {
+                Ok(prepared) => {
+                    registry.insert(device_id.clone(), prepared);
+                }
+                Err(err) => {
+                    warn!(
+                        device_id = device_id.as_str(),
+                        error = %err,
+                        "prepared audio playback connection failed"
+                    );
+                }
+            }
+        }
+    });
+}
+
+pub fn prepared_audio_connections_ready() -> Result<bool, PrototypeError> {
+    PREPARED_AUDIO_CONNECTIONS.with(|registry| {
+        let registry = registry.borrow();
+        if registry.is_empty() {
+            return Ok(true);
+        }
+
+        for prepared in registry.values() {
+            let state = prepared.connection.State().map_err(|err| {
+                PrototypeError::WinRt(format!(
+                    "AudioPlaybackConnection::State failed for prepared connection: {err}"
+                ))
+            })?;
+            if state != AudioPlaybackConnectionState::Opened {
+                return Ok(false);
+            }
+        }
+
+        Ok(true)
+    })
+}
+
+pub fn wait_for_prepared_audio_connections_ready(
+    timeout: Duration,
+) -> Result<bool, PrototypeError> {
+    let started_at = Instant::now();
+    let ready = wait_until_ready(
+        prepared_audio_connections_ready,
+        ReadyWaitConfig {
+            timeout,
+            ..ReadyWaitConfig::default()
+        },
+    )?;
+    info!(
+        ready,
+        elapsed_ms = started_at.elapsed().as_millis(),
+        timeout_ms = timeout.as_millis(),
+        "prepared audio connection readiness wait finished"
+    );
+    Ok(ready)
 }
 
 fn build_readiness_log_evidence(
@@ -582,16 +925,71 @@ fn verify_playback_readiness(
 }
 
 pub fn open_audio_session(device_id: &str) -> Result<AudioOpenOutcome, PrototypeError> {
+    let attempt_metrics = std::sync::Mutex::new(Vec::new());
+    let readiness_probe_ms = std::sync::Mutex::new(None);
+    let mut prepared_connection = PREPARED_AUDIO_CONNECTIONS.with(|registry| {
+        registry.borrow_mut().remove(device_id)
+    });
     let open_outcome = stabilization::open_audio_session(
         device_id,
-        open_audio_connection_once,
-        verify_playback_readiness,
+        |device_id, attempt_index| {
+            let (handle, metrics) = if attempt_index == 1 {
+                if let Some(prepared) = prepared_connection.take() {
+                    open_prepared_audio_connection_once(prepared, attempt_index)?
+                } else {
+                    open_audio_connection_once(device_id, attempt_index)?
+                }
+            } else {
+                open_audio_connection_once(device_id, attempt_index)?
+            };
+            attempt_metrics
+                .lock()
+                .map_err(|_| PrototypeError::WinRt("audio attempt metrics lock failed".to_string()))?
+                .push(metrics);
+            Ok(handle)
+        },
+        |handle| {
+            let started_at = Instant::now();
+            let readiness = verify_playback_readiness(handle)?;
+            *readiness_probe_ms
+                .lock()
+                .map_err(|_| {
+                    PrototypeError::WinRt("audio readiness metrics lock failed".to_string())
+                })? = Some(started_at.elapsed().as_millis());
+            Ok(readiness)
+        },
     )?;
 
+    let attempts = attempt_metrics
+        .into_inner()
+        .map_err(|_| PrototypeError::WinRt("audio attempt metrics extraction failed".to_string()))?;
+    let readiness_probe_ms = readiness_probe_ms
+        .into_inner()
+        .map_err(|_| {
+            PrototypeError::WinRt("audio readiness metrics extraction failed".to_string())
+        })?;
+    let recovery_count = attempts.len().saturating_sub(1) as u8;
+    let recovery_delay_ms =
+        recovery_count as u128 * stabilization::readiness_recovery_delay_ms();
+
+    let attach_metrics = |mut handle: AudioSessionHandle, returned_pending_verification: bool| {
+        handle.open_metrics = AudioOpenMetrics {
+            attempt_count: attempts.len() as u8,
+            recovery_count,
+            recovery_delay_ms,
+            readiness_probe_ms,
+            returned_pending_verification,
+            attempts: attempts.clone(),
+        };
+        handle
+    };
+
     Ok(match open_outcome {
-        stabilization::OpenSessionOutcome::Ready(handle) => AudioOpenOutcome::Ready(handle),
+        stabilization::OpenSessionOutcome::Ready(handle) => {
+            AudioOpenOutcome::Ready(attach_metrics(handle, false))
+        }
         stabilization::OpenSessionOutcome::PendingVerification(handle) => {
-            AudioOpenOutcome::PendingVerification(handle)
+            AudioOpenOutcome::PendingVerification(attach_metrics(handle, true))
         }
     })
 }

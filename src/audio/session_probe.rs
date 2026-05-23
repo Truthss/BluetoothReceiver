@@ -147,6 +147,7 @@ pub(super) fn wait_for_render_session_probe(
             evidence_verdict,
             SessionProbeVerdict::ActiveMatchingSession
                 | SessionProbeVerdict::EndpointActiveWithoutProcessMatch
+                | SessionProbeVerdict::NoMatchingProcessSession
         ) || sample_index + 1 >= sample_count
         {
             if let Some(strongest) = strongest_evidence {

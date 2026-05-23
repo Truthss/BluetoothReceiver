@@ -58,6 +58,10 @@ pub(super) fn mark_device_stabilized(device_id: &str) -> Result<(), PrototypeErr
     Ok(())
 }
 
+pub(super) fn readiness_recovery_delay_ms() -> u128 {
+    READINESS_RECOVERY_CONFIG.recovery_delay.as_millis()
+}
+
 fn open_with_readiness_recovery<T>(
     device_id: &str,
     has_stabilized: impl Fn(&str) -> Result<bool, PrototypeError>,

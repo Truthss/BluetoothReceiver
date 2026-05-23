@@ -317,3 +317,37 @@ fn close_cleanup_always_runs_close_even_when_remove_fails() {
 
     assert!(close_called, "Close should still run after remove failure");
 }
+
+#[test]
+fn wait_until_ready_returns_true_after_predicate_eventually_matches() {
+    let mut attempts = 0;
+
+    let ready = wait_until_ready(
+        || {
+            attempts += 1;
+            Ok(attempts >= 3)
+        },
+        ReadyWaitConfig {
+            timeout: Duration::from_millis(10),
+            poll_interval: Duration::ZERO,
+        },
+    )
+    .expect("eventual readiness should succeed");
+
+    assert!(ready);
+    assert_eq!(attempts, 3);
+}
+
+#[test]
+fn wait_until_ready_returns_false_when_timeout_expires() {
+    let ready = wait_until_ready(
+        || Ok(false),
+        ReadyWaitConfig {
+            timeout: Duration::ZERO,
+            poll_interval: Duration::ZERO,
+        },
+    )
+    .expect("timeout should not error");
+
+    assert!(!ready);
+}
