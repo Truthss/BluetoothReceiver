@@ -1,5 +1,8 @@
 use super::{ConnectionMetric, PerfReport};
-use crate::domain::{DeviceSummary, ProbeReport};
+use crate::{
+    audio::{AudioOpenAttemptMetrics, AudioOpenMetrics},
+    domain::{DeviceSummary, ProbeReport},
+};
 
 pub(super) fn render_report_json(report: &PerfReport, include_device_ids: bool) -> String {
     let mut json = String::new();
@@ -98,9 +101,95 @@ fn push_connection(json: &mut String, connection: &ConnectionMetric) {
         "close_error",
         connection.close_error.as_deref(),
         2,
+        true,
+    );
+    push_optional_audio_open_metrics(json, connection.open_metrics.as_ref(), 2, false);
+    json.push_str("  }");
+}
+
+fn push_optional_audio_open_metrics(
+    json: &mut String,
+    metrics: Option<&AudioOpenMetrics>,
+    indent: usize,
+    comma: bool,
+) {
+    push_named_prefix(json, "open_metrics", indent);
+    match metrics {
+        Some(metrics) => push_audio_open_metrics(json, metrics, indent),
+        None => json.push_str("null"),
+    }
+    push_line_end(json, comma);
+}
+
+fn push_audio_open_metrics(json: &mut String, metrics: &AudioOpenMetrics, indent: usize) {
+    json.push_str("{\n");
+    push_number_field(json, "attempt_count", metrics.attempt_count as u128, indent + 1, true);
+    push_number_field(
+        json,
+        "recovery_count",
+        metrics.recovery_count as u128,
+        indent + 1,
+        true,
+    );
+    push_number_field(
+        json,
+        "recovery_delay_ms",
+        metrics.recovery_delay_ms,
+        indent + 1,
+        true,
+    );
+    push_optional_number_field(
+        json,
+        "readiness_probe_ms",
+        metrics.readiness_probe_ms,
+        indent + 1,
+        true,
+    );
+    push_bool_field(
+        json,
+        "returned_pending_verification",
+        metrics.returned_pending_verification,
+        indent + 1,
+        true,
+    );
+    push_indent(json, indent + 1);
+    json.push_str("\"attempts\": [\n");
+    for (index, attempt) in metrics.attempts.iter().enumerate() {
+        push_indent(json, indent + 2);
+        push_audio_open_attempt_metrics(json, attempt);
+        if index + 1 < metrics.attempts.len() {
+            json.push(',');
+        }
+        json.push('\n');
+    }
+    push_indent(json, indent + 1);
+    json.push_str("]\n");
+    push_indent(json, indent);
+    json.push('}');
+}
+
+fn push_audio_open_attempt_metrics(json: &mut String, metrics: &AudioOpenAttemptMetrics) {
+    json.push_str("{\n");
+    push_number_field(json, "attempt_index", metrics.attempt_index as u128, 0, true);
+    push_number_field(json, "baseline_probe_ms", metrics.baseline_probe_ms, 0, true);
+    push_number_field(
+        json,
+        "create_connection_ms",
+        metrics.create_connection_ms,
+        0,
+        true,
+    );
+    push_number_field(json, "start_async_ms", metrics.start_async_ms, 0, true);
+    push_number_field(json, "open_async_ms", metrics.open_async_ms, 0, true);
+    push_number_field(json, "wait_opened_ms", metrics.wait_opened_ms, 0, true);
+    push_number_field(
+        json,
+        "total_until_opened_ms",
+        metrics.total_until_opened_ms,
+        0,
         false,
     );
-    json.push_str("  }");
+    json.push('}');
 }
 
 fn push_string_field(json: &mut String, name: &str, value: &str, indent: usize, comma: bool) {

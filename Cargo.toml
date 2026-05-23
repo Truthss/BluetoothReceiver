@@ -4,12 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-eframe = { version = "0.34.2", default-features = true }
+eframe = { version = "0.34.2", default-features = false, features = ["glow"] }
 pollster = "0.4.0"
 thiserror = "2.0.18"
 tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["fmt", "env-filter"] }
-tray-icon = "0.24.0"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "env-filter"] }
+tray-icon = { version = "0.24.0", default-features = false }
 windows = { version = "0.62.2", features = [
     "Devices_Bluetooth",
     "Devices_Enumeration",
@@ -18,7 +18,15 @@ windows = { version = "0.62.2", features = [
     "Media_Audio",
     "System_Profile",
     "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Variant",
 ] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "z"
+panic = "abort"
+strip = "symbols"

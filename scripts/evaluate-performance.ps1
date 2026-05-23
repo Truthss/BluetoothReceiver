@@ -8,6 +8,7 @@ param(
     [switch]$PackageZip,
     [int]$SampleSeconds = 0,
     [int]$SampleIntervalMs = 500,
+    [int]$PrepareWaitMs = 0,
     [string]$DeviceId,
     [switch]$IncludeDeviceIds,
     [string]$ArtifactPath,
@@ -23,6 +24,7 @@ function Invoke-PerfCommand {
     param(
         [string]$ExecutablePath,
         [bool]$ShouldConnect,
+        [int]$PrepareWaitMs,
         [string]$RequestedDeviceId,
         [bool]$ShouldIncludeDeviceIds
     )
@@ -30,6 +32,10 @@ function Invoke-PerfCommand {
     $arguments = @("--perf-evaluate")
     if ($ShouldConnect) {
         $arguments += "--connect"
+    }
+    if ($PrepareWaitMs -gt 0) {
+        $arguments += "--prepare-wait-ms"
+        $arguments += $PrepareWaitMs.ToString()
     }
     if (-not [string]::IsNullOrWhiteSpace($RequestedDeviceId)) {
         $arguments += "--device-id"
@@ -187,6 +193,7 @@ $packageAudit = New-PackageAudit `
 $perfCommand = Invoke-PerfCommand `
     -ExecutablePath $artifact.FullName `
     -ShouldConnect ([bool]$Connect) `
+    -PrepareWaitMs $PrepareWaitMs `
     -RequestedDeviceId $DeviceId `
     -ShouldIncludeDeviceIds ([bool]$IncludeDeviceIds)
 
