@@ -213,8 +213,8 @@ fn build_readiness_log_evidence_includes_probe_snapshot_when_available() {
 }
 
 #[test]
-fn evaluate_opened_state_with_probe_verdict_returns_pending_verification_for_no_matching_process_session()
- {
+fn evaluate_opened_state_with_probe_verdict_returns_pending_verification_for_no_matching_process_session(
+) {
     let readiness = evaluate_opened_state_with_probe_verdict(
         AudioPlaybackConnectionState::Opened,
         session_probe::SessionProbeVerdict::NoMatchingProcessSession,
@@ -252,10 +252,8 @@ fn evaluate_opened_state_with_probe_verdict_returns_opened_but_no_playback_for_n
 #[test]
 fn map_playback_readiness_to_verification_status_marks_device_stabilized_when_ready() {
     let device_id = "audio-tests-later-ready-stabilized-mark";
-    assert!(
-        !stabilization::has_stabilized_device(device_id)
-            .expect("stabilized lookup should succeed before mark")
-    );
+    assert!(!stabilization::has_stabilized_device(device_id)
+        .expect("stabilized lookup should succeed before mark"));
 
     let status = map_playback_readiness_to_verification_status(
         device_id,
@@ -264,10 +262,8 @@ fn map_playback_readiness_to_verification_status_marks_device_stabilized_when_re
     .expect("ready status mapping should succeed");
 
     assert_eq!(status, AudioPlaybackVerificationStatus::StreamingReady);
-    assert!(
-        stabilization::has_stabilized_device(device_id)
-            .expect("stabilized lookup should succeed after mark")
-    );
+    assert!(stabilization::has_stabilized_device(device_id)
+        .expect("stabilized lookup should succeed after mark"));
 }
 
 #[test]
@@ -350,4 +346,29 @@ fn wait_until_ready_returns_false_when_timeout_expires() {
     .expect("timeout should not error");
 
     assert!(!ready);
+}
+
+#[test]
+fn prepared_connection_setup_does_not_call_open_async_before_user_connect() {
+    let audio_source = include_str!("../audio.rs");
+    let prepare_start = audio_source
+        .find("fn prepare_audio_connection(")
+        .expect("prepare_audio_connection should exist");
+    let trace_start = audio_source
+        .find("fn trace_prepare_breadcrumb(")
+        .expect("trace_prepare_breadcrumb should follow prepare_audio_connection");
+    let prepare_body = &audio_source[prepare_start..trace_start];
+
+    assert!(
+        prepare_body.contains("start_audio_connection(device_id, \"prepared\", &connection)"),
+        "prepared setup should still call StartAsync through start_audio_connection"
+    );
+    assert!(
+        !prepare_body.contains("open_audio_connection(device_id, \"prepared\", &connection)"),
+        "prepared setup must not call OpenAsync before the user connect action"
+    );
+    assert!(
+        !prepare_body.contains("wait_until_audio_connection_opened(&connection)"),
+        "prepared setup must not wait for Opened before the user connect action"
+    );
 }

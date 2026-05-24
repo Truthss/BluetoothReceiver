@@ -480,20 +480,54 @@ fn connect_device_marks_streaming_only_after_recovered_playback_ready_session() 
 }
 
 #[test]
-fn pending_verification_marks_streaming_as_soon_as_connection_is_open() {
+fn pending_verification_keeps_connecting_until_playback_ready() {
     let audio = FakeAudioGateway::pending_with(FakeAudioSession::pending());
     let mut control = ready_control_with_gateway(&audio);
 
     control.connect_device("device-1", &audio);
     let view = control.view();
 
-    assert_eq!(view.state, SessionState::Streaming);
-    assert_eq!(view.status_text, "Streaming from Pixel 9.");
-    assert!(!view.awaiting_playback_confirmation);
+    assert_eq!(view.state, SessionState::Connecting);
+    assert_eq!(
+        view.status_text,
+        "Audio session opened. Verifying playback automatically."
+    );
+    assert!(view.awaiting_playback_confirmation);
+    assert_eq!(view.retry_attempts, 0);
 }
 
 #[test]
-fn streaming_session_stays_streaming_while_playback_has_not_started_yet() {
+fn pending_verification_updates_recent_device_while_verifying() {
+    let audio = FakeAudioGateway::pending_with(FakeAudioSession::pending());
+    let mut control = ReceiverControl::new();
+    control.remember_recent_device(RecentDevice {
+        id: "device-1".to_string(),
+        name: "Pixel 9".to_string(),
+    });
+    let probe = successful_probe(
+        ready_report(2),
+        vec![
+            paired_pixel(),
+            DeviceSummary {
+                id: "device-2".to_string(),
+                name: "Galaxy S24".to_string(),
+                is_paired: true,
+            },
+        ],
+    );
+
+    control.refresh_environment(&probe);
+    control.connect_device("device-2", &audio);
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Connecting);
+    assert_eq!(view.recent_device_name.as_deref(), Some("Galaxy S24"));
+    assert_eq!(view.recommended_device_id.as_deref(), Some("device-2"));
+    assert!(view.awaiting_playback_confirmation);
+}
+
+#[test]
+fn pending_session_stays_connecting_while_playback_has_not_started_yet() {
     let audio = FakeAudioGateway::pending_with(FakeAudioSession::sequence(vec![
         FakePlaybackStatus::PendingVerification,
         FakePlaybackStatus::PendingVerification,
@@ -501,18 +535,21 @@ fn streaming_session_stays_streaming_while_playback_has_not_started_yet() {
     let mut control = ready_control_with_gateway(&audio);
 
     control.connect_device("device-1", &audio);
-    assert_eq!(control.view().state, SessionState::Streaming);
+    assert_eq!(control.view().state, SessionState::Connecting);
 
     control.poll_active_session();
     let view = control.view();
 
-    assert_eq!(view.state, SessionState::Streaming);
-    assert_eq!(view.status_text, "Streaming from Pixel 9.");
-    assert!(!view.awaiting_playback_confirmation);
+    assert_eq!(view.state, SessionState::Connecting);
+    assert_eq!(
+        view.status_text,
+        "Audio session opened. Verifying playback automatically."
+    );
+    assert!(view.awaiting_playback_confirmation);
 }
 
 #[test]
-fn poll_session_opened_before_playback_stays_streaming_after_positive_verification() {
+fn pending_session_promotes_to_streaming_after_positive_verification() {
     let audio = FakeAudioGateway::pending_with(FakeAudioSession::sequence(vec![
         FakePlaybackStatus::PendingVerification,
         FakePlaybackStatus::StreamingReady,
@@ -520,40 +557,42 @@ fn poll_session_opened_before_playback_stays_streaming_after_positive_verificati
     let mut control = ready_control_with_gateway(&audio);
 
     control.connect_device("device-1", &audio);
-    assert_eq!(control.view().state, SessionState::Streaming);
+    assert_eq!(control.view().state, SessionState::Connecting);
 
     control.poll_active_session();
+    assert_eq!(control.view().state, SessionState::Connecting);
+
     control.poll_active_session();
     let view = control.view();
 
     assert_eq!(view.state, SessionState::Streaming);
     assert_eq!(view.status_text, "Streaming from Pixel 9.");
     assert!(!view.awaiting_playback_confirmation);
+    assert_eq!(view.recent_device_name.as_deref(), Some("Pixel 9"));
+    assert_eq!(view.recommended_device_id.as_deref(), Some("device-1"));
 }
 
 #[test]
-fn poll_session_opened_before_playback_returns_to_ready_when_session_closes() {
+fn pending_session_returns_to_ready_when_session_closes_before_verification() {
     let audio = FakeAudioGateway::pending_with(FakeAudioSession::sequence(vec![
-        FakePlaybackStatus::PendingVerification,
         FakePlaybackStatus::Closed,
     ]));
     let mut control = ready_control_with_gateway(&audio);
 
     control.connect_device("device-1", &audio);
-    assert_eq!(control.view().retry_attempts, 0);
-
-    control.poll_active_session();
-    assert_eq!(control.view().state, SessionState::Streaming);
+    assert_eq!(control.view().state, SessionState::Connecting);
 
     control.poll_active_session();
     let view = control.view();
 
     assert_eq!(view.state, SessionState::Ready);
-    assert_eq!(view.retry_attempts, 0);
+    assert_eq!(view.retry_attempts, 1);
     assert_eq!(
         view.status_text,
-        "Audio session ended. Returned to retry-ready state."
+        "Audio session ended before verification. Returned to retry-ready state."
     );
+    assert_eq!(view.diagnostics.len(), 1);
+    assert_eq!(view.diagnostics[0].title, "Connection failed");
 }
 
 #[test]
@@ -987,6 +1026,26 @@ fn disconnect_active_session_closes_audio_session_and_returns_to_ready() {
         view.status_text,
         "Audio session disconnected. Returned to retry-ready state."
     );
+}
+
+#[test]
+fn disconnect_pending_session_closes_audio_session_and_returns_to_ready() {
+    let audio = FakeAudioGateway::pending_with(FakeAudioSession::pending());
+    let mut control = ready_control_with_gateway(&audio);
+
+    control.connect_device("device-1", &audio);
+    assert_eq!(control.view().state, SessionState::Connecting);
+
+    control.disconnect_active_session();
+    let view = control.view();
+
+    assert_eq!(view.state, SessionState::Ready);
+    assert_eq!(
+        view.status_text,
+        "Audio session disconnected. Returned to retry-ready state."
+    );
+    assert_eq!(view.diagnostics.len(), 1);
+    assert_eq!(view.diagnostics[0].title, "Connection failed");
 }
 
 #[test]
