@@ -298,7 +298,10 @@ fn select_device<'a>(
 }
 
 fn recent_paired_device_id(devices: &[DeviceSummary]) -> Option<String> {
-    let recent_device = RecentDeviceStore::portable_default().load().ok().flatten()?;
+    let recent_device = RecentDeviceStore::portable_default()
+        .load()
+        .ok()
+        .flatten()?;
     devices
         .iter()
         .find(|device| device.id == recent_device.id && device.is_paired)
@@ -311,11 +314,9 @@ fn build_success_connection_metric(
     started_at: Instant,
 ) -> ConnectionMetric {
     let (status, close_result, open_metrics) = match outcome {
-        AudioOpenOutcome::Ready(handle) => (
-            "ready",
-            handle.close(),
-            Some(handle.open_metrics().clone()),
-        ),
+        AudioOpenOutcome::Ready(handle) => {
+            ("ready", handle.close(), Some(handle.open_metrics().clone()))
+        }
         AudioOpenOutcome::PendingVerification(handle) => (
             "pending_verification",
             handle.close(),

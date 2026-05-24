@@ -31,6 +31,7 @@ const WINDOWS_CJK_FONT_PATHS: &[&str] = &[
     r"C:\Windows\Fonts\simsun.ttc",
 ];
 const PREPARED_CONNECT_WAIT_TIMEOUT_MS: u64 = 2000;
+const ACTIVE_SESSION_POLL_INTERVAL_MS: u64 = 250;
 
 fn first_existing_font_bytes(paths: &[&str]) -> Option<Vec<u8>> {
     paths.iter().find_map(|path| fs::read(Path::new(path)).ok())
@@ -182,6 +183,12 @@ fn persist_streaming_recent_device_on_transition(
     }
 
     persist_streaming_recent_device(view, recent_store)
+}
+
+fn active_session_poll_delay(view: &ReceiverView) -> Option<std::time::Duration> {
+    (view.state == SessionState::Streaming).then_some(std::time::Duration::from_millis(
+        ACTIVE_SESSION_POLL_INTERVAL_MS,
+    ))
 }
 
 impl BluetoothReceiverApp {
@@ -356,6 +363,9 @@ impl BluetoothReceiverApp {
 
         let tray_active = self.tray_active();
         let mut view = polled_view;
+        if let Some(delay) = active_session_poll_delay(&view) {
+            ui.ctx().request_repaint_after(delay);
+        }
         if !self.prepared_connections_ready() && view.state == SessionState::Ready {
             view.connection_actions_enabled = false;
             view.status_text = "Preparing audio path. Connect will unlock shortly.".to_string();
@@ -434,10 +444,10 @@ impl Drop for BluetoothReceiverApp {
 #[cfg(test)]
 mod tests {
     use super::{
+        CJK_FONT_NAME, MONO_FONT_NAME, UI_FONT_NAME, active_session_poll_delay,
         build_app_font_definitions, contains_non_ascii, persist_streaming_recent_device,
         persist_streaming_recent_device_on_transition, prepared_device_ids_for_view,
-        run_startup_refresh_once, should_hide_to_tray, view_requires_cjk_fonts, CJK_FONT_NAME,
-        MONO_FONT_NAME, UI_FONT_NAME,
+        run_startup_refresh_once, should_hide_to_tray, view_requires_cjk_fonts,
     };
     use crate::control::{
         AudioGateway, AudioOpenResult, AudioPlaybackStatus, ProbeGateway, ReceiverControl,
@@ -745,5 +755,37 @@ mod tests {
         );
 
         let _ = fs::remove_file(path);
+    }
+
+    fn base_receiver_view_for_poll_delay(state: SessionState) -> crate::control::ReceiverView {
+        crate::control::ReceiverView {
+            state,
+            status_text: String::new(),
+            retry_attempts: 0,
+            probe_report: None,
+            diagnostics: Vec::new(),
+            devices: Vec::new(),
+            recent_device_name: None,
+            recommended_device_id: None,
+            connection_actions_enabled: true,
+            awaiting_playback_confirmation: false,
+        }
+    }
+
+    #[test]
+    fn active_session_poll_delay_is_scheduled_for_streaming_view() {
+        let view = base_receiver_view_for_poll_delay(SessionState::Streaming);
+
+        assert_eq!(
+            active_session_poll_delay(&view),
+            Some(std::time::Duration::from_millis(250))
+        );
+    }
+
+    #[test]
+    fn active_session_poll_delay_is_not_scheduled_for_ready_view() {
+        let view = base_receiver_view_for_poll_delay(SessionState::Ready);
+
+        assert_eq!(active_session_poll_delay(&view), None);
     }
 }

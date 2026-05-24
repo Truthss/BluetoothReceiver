@@ -123,7 +123,13 @@ fn push_optional_audio_open_metrics(
 
 fn push_audio_open_metrics(json: &mut String, metrics: &AudioOpenMetrics, indent: usize) {
     json.push_str("{\n");
-    push_number_field(json, "attempt_count", metrics.attempt_count as u128, indent + 1, true);
+    push_number_field(
+        json,
+        "attempt_count",
+        metrics.attempt_count as u128,
+        indent + 1,
+        true,
+    );
     push_number_field(
         json,
         "recovery_count",
@@ -170,8 +176,20 @@ fn push_audio_open_metrics(json: &mut String, metrics: &AudioOpenMetrics, indent
 
 fn push_audio_open_attempt_metrics(json: &mut String, metrics: &AudioOpenAttemptMetrics) {
     json.push_str("{\n");
-    push_number_field(json, "attempt_index", metrics.attempt_index as u128, 0, true);
-    push_number_field(json, "baseline_probe_ms", metrics.baseline_probe_ms, 0, true);
+    push_number_field(
+        json,
+        "attempt_index",
+        metrics.attempt_index as u128,
+        0,
+        true,
+    );
+    push_number_field(
+        json,
+        "baseline_probe_ms",
+        metrics.baseline_probe_ms,
+        0,
+        true,
+    );
     push_number_field(
         json,
         "create_connection_ms",

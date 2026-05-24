@@ -480,24 +480,21 @@ fn connect_device_marks_streaming_only_after_recovered_playback_ready_session() 
 }
 
 #[test]
-fn pending_verification_keeps_connecting_until_playback_ready() {
+fn pending_verification_opens_visible_streaming_session() {
     let audio = FakeAudioGateway::pending_with(FakeAudioSession::pending());
     let mut control = ready_control_with_gateway(&audio);
 
     control.connect_device("device-1", &audio);
     let view = control.view();
 
-    assert_eq!(view.state, SessionState::Connecting);
-    assert_eq!(
-        view.status_text,
-        "Audio session opened. Verifying playback automatically."
-    );
-    assert!(view.awaiting_playback_confirmation);
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.status_text, "Streaming from Pixel 9.");
+    assert!(!view.awaiting_playback_confirmation);
     assert_eq!(view.retry_attempts, 0);
 }
 
 #[test]
-fn pending_verification_updates_recent_device_while_verifying() {
+fn pending_verification_updates_recent_device_as_streaming_device() {
     let audio = FakeAudioGateway::pending_with(FakeAudioSession::pending());
     let mut control = ReceiverControl::new();
     control.remember_recent_device(RecentDevice {
@@ -520,14 +517,14 @@ fn pending_verification_updates_recent_device_while_verifying() {
     control.connect_device("device-2", &audio);
     let view = control.view();
 
-    assert_eq!(view.state, SessionState::Connecting);
+    assert_eq!(view.state, SessionState::Streaming);
     assert_eq!(view.recent_device_name.as_deref(), Some("Galaxy S24"));
     assert_eq!(view.recommended_device_id.as_deref(), Some("device-2"));
-    assert!(view.awaiting_playback_confirmation);
+    assert!(!view.awaiting_playback_confirmation);
 }
 
 #[test]
-fn pending_session_stays_connecting_while_playback_has_not_started_yet() {
+fn streaming_session_stays_streaming_while_playback_probe_is_pending() {
     let audio = FakeAudioGateway::pending_with(FakeAudioSession::sequence(vec![
         FakePlaybackStatus::PendingVerification,
         FakePlaybackStatus::PendingVerification,
@@ -535,21 +532,18 @@ fn pending_session_stays_connecting_while_playback_has_not_started_yet() {
     let mut control = ready_control_with_gateway(&audio);
 
     control.connect_device("device-1", &audio);
-    assert_eq!(control.view().state, SessionState::Connecting);
+    assert_eq!(control.view().state, SessionState::Streaming);
 
     control.poll_active_session();
     let view = control.view();
 
-    assert_eq!(view.state, SessionState::Connecting);
-    assert_eq!(
-        view.status_text,
-        "Audio session opened. Verifying playback automatically."
-    );
-    assert!(view.awaiting_playback_confirmation);
+    assert_eq!(view.state, SessionState::Streaming);
+    assert_eq!(view.status_text, "Streaming from Pixel 9.");
+    assert!(!view.awaiting_playback_confirmation);
 }
 
 #[test]
-fn pending_session_promotes_to_streaming_after_positive_verification() {
+fn pending_derived_streaming_session_stays_streaming_after_positive_verification() {
     let audio = FakeAudioGateway::pending_with(FakeAudioSession::sequence(vec![
         FakePlaybackStatus::PendingVerification,
         FakePlaybackStatus::StreamingReady,
@@ -557,10 +551,10 @@ fn pending_session_promotes_to_streaming_after_positive_verification() {
     let mut control = ready_control_with_gateway(&audio);
 
     control.connect_device("device-1", &audio);
-    assert_eq!(control.view().state, SessionState::Connecting);
+    assert_eq!(control.view().state, SessionState::Streaming);
 
     control.poll_active_session();
-    assert_eq!(control.view().state, SessionState::Connecting);
+    assert_eq!(control.view().state, SessionState::Streaming);
 
     control.poll_active_session();
     let view = control.view();
@@ -573,23 +567,23 @@ fn pending_session_promotes_to_streaming_after_positive_verification() {
 }
 
 #[test]
-fn pending_session_returns_to_ready_when_session_closes_before_verification() {
+fn pending_derived_streaming_session_returns_to_ready_when_session_closes() {
     let audio = FakeAudioGateway::pending_with(FakeAudioSession::sequence(vec![
         FakePlaybackStatus::Closed,
     ]));
     let mut control = ready_control_with_gateway(&audio);
 
     control.connect_device("device-1", &audio);
-    assert_eq!(control.view().state, SessionState::Connecting);
+    assert_eq!(control.view().state, SessionState::Streaming);
 
     control.poll_active_session();
     let view = control.view();
 
     assert_eq!(view.state, SessionState::Ready);
-    assert_eq!(view.retry_attempts, 1);
+    assert_eq!(view.retry_attempts, 0);
     assert_eq!(
         view.status_text,
-        "Audio session ended before verification. Returned to retry-ready state."
+        "Audio session ended. Returned to retry-ready state."
     );
     assert_eq!(view.diagnostics.len(), 1);
     assert_eq!(view.diagnostics[0].title, "Connection failed");
@@ -662,9 +656,10 @@ fn connect_device_does_not_mark_streaming_when_audio_opens_without_playback() {
 
     assert_eq!(view.state, SessionState::Ready);
     assert_eq!(view.retry_attempts, 1);
-    assert!(view
-        .status_text
-        .contains("opened without playback readiness"));
+    assert!(
+        view.status_text
+            .contains("opened without playback readiness")
+    );
     assert!(view.status_text.contains("after 3 attempt(s)"));
     assert_eq!(view.diagnostics.len(), 1);
     assert_eq!(view.diagnostics[0].title, "Connection failed");
@@ -1029,12 +1024,12 @@ fn disconnect_active_session_closes_audio_session_and_returns_to_ready() {
 }
 
 #[test]
-fn disconnect_pending_session_closes_audio_session_and_returns_to_ready() {
+fn disconnect_pending_derived_streaming_session_closes_audio_session_and_returns_to_ready() {
     let audio = FakeAudioGateway::pending_with(FakeAudioSession::pending());
     let mut control = ready_control_with_gateway(&audio);
 
     control.connect_device("device-1", &audio);
-    assert_eq!(control.view().state, SessionState::Connecting);
+    assert_eq!(control.view().state, SessionState::Streaming);
 
     control.disconnect_active_session();
     let view = control.view();

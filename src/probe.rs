@@ -159,7 +159,9 @@ pub fn finalize_probe_report(report: ProbeReport, devices: &[DeviceSummary]) -> 
             .issues
             .contains(&CompatibilityIssue::NoCandidateDevices)
         {
-            finalized.issues.push(CompatibilityIssue::NoCandidateDevices);
+            finalized
+                .issues
+                .push(CompatibilityIssue::NoCandidateDevices);
         }
         finalized.state = SessionState::NoCompatibleDevice;
     } else {
@@ -263,7 +265,10 @@ mod tests {
 
         assert_eq!(finalized.state, SessionState::NoCompatibleDevice);
         assert_eq!(finalized.candidate_count, 0);
-        assert_eq!(finalized.issues, vec![CompatibilityIssue::NoCandidateDevices]);
+        assert_eq!(
+            finalized.issues,
+            vec![CompatibilityIssue::NoCandidateDevices]
+        );
     }
 
     #[test]

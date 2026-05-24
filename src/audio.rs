@@ -11,8 +11,8 @@ use windows::Media::Audio::{
     AudioPlaybackConnectionOpenResultStatus, AudioPlaybackConnectionState,
 };
 use windows::{
-    core::{IInspectable, HSTRING},
     Foundation::TypedEventHandler,
+    core::{HSTRING, IInspectable},
 };
 
 use crate::diagnostics::PrototypeError;

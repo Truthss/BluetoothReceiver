@@ -6,10 +6,10 @@
 4. Click `Refresh`.
 5. Connect the paired phone.
 6. Do not manually disconnect during the first 10 seconds (this is an operator observation window, not an internal timeout value).
-7. Confirm one of these outcomes:
+7. Confirm these outcomes:
    - prepared connect opens at user connect time and first connect becomes audible
-   - app remains `Connecting` while readiness is `PendingVerification`, then automatically promotes to `Streaming` after a later positive probe
-   - app returns to retry-ready state if verification closes, errors, or times out
+   - once the audio session opens, the app reports `Streaming` without waiting for playback-readiness proof
+   - if the active session later closes, errors, or disconnects, the app returns to retry-ready state
 
 Readiness is inferred from the current process render-session probe (`verifier="current-process-session"`), not from directly measuring human-audible output.
 The 10-second step above is intentionally longer than the internal pending-verification timeout (5 seconds) so manual observation can cover both auto-promotion and timeout branches.
@@ -20,7 +20,7 @@ Current readiness mapping (must match implementation):
 - `matching_session_count > 0 && active_matching_session_count == 0` => `OpenedButNoPlayback`
 - `matching_session_count == 0` => `PendingVerification` (stay in `Connecting`; wait for later positive evidence)
 
-`PendingVerification` is an internal automatic verification state. The UI must not expose a user-driven promotion action and must not report `Streaming` while readiness is pending.
+`PendingVerification` is diagnostic evidence from the playback-readiness probe, not a user-facing blocker. If `AudioPlaybackConnection` opened successfully, the UI may report `Streaming` while the probe is still pending. A later `Closed` or error result must still return the app to retry-ready state.
 
 `OpenedButNoPlayback` recovery scope:
 
@@ -29,8 +29,7 @@ Current readiness mapping (must match implementation):
 
 Failure signature:
 - readiness evaluates to `OpenedButNoPlayback` repeatedly and recovery exhausts the 3-attempt budget
-- or a pending-verification session times out / ends / fails verification and returns to retry-ready state
-- UI must not claim `Streaming` when probe evidence is zero-match (`NoMatchingProcessSession`)
+- or an active session later closes or fails state checks and returns to retry-ready state
 
 Expected log patterns:
 
@@ -101,11 +100,10 @@ audio playback recovery reconnect scheduled attempt_index=2 next_attempt_index=3
 AudioPlaybackConnection opened without playback readiness after 3 attempt(s)
 ```
 
-Pending-verification failure branch observable signals (control status text):
+Active-session failure branch observable signals (control status text):
 
-- `Audio session verification timed out. Returned to retry-ready state.`
-- `Audio session ended before verification. Returned to retry-ready state.`
-- `Audio session verification failed: ... Returned to retry-ready state.`
+- `Audio session ended. Returned to retry-ready state.`
+- `Audio session state check failed: ... Returned to retry-ready state.`
 
 K70E perf validation:
 
@@ -135,6 +133,7 @@ prepared_open:after_wait_opened
 
 Manual acceptance criteria:
 
-- Correct result A: pending verification later reports active matching session (`readiness=Ready`), and the app automatically transitions from `Connecting` to `Streaming`.
-- Correct result B: while readiness stays `PendingVerification`, the app remains `Connecting` and does not expose a user-driven promotion action.
-- Forbidden result: when probe shows zero-match (`probe_verdict=Some(NoMatchingProcessSession)` and `matching_session_count=Some(0)`), the app must not directly claim `Streaming` without later positive evidence.
+- Correct result A: first connect becomes audible and the app reports `Streaming` promptly after the opened session is returned.
+- Correct result B: logs or perf output may show `PendingVerification`, but the UI does not stay stuck at `Connecting` when audio is already audible.
+- Correct result C: if the session later reports `Closed` or a state-check error, the app returns to retry-ready state and keeps retry/disconnect behavior coherent.
+- Forbidden result: audio is audible for more than one second while the UI remains `Connecting`.
