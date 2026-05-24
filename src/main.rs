@@ -18,10 +18,10 @@ use std::time::Instant;
 use tracing::info;
 use ui::theme::install_visual_theme;
 
-const DEFAULT_WINDOW_WIDTH: f32 = 460.0;
-const DEFAULT_WINDOW_HEIGHT: f32 = 640.0;
-const MIN_WINDOW_WIDTH: f32 = 380.0;
-const MIN_WINDOW_HEIGHT: f32 = 520.0;
+const DEFAULT_WINDOW_WIDTH: f32 = 720.0;
+const DEFAULT_WINDOW_HEIGHT: f32 = 520.0;
+const MIN_WINDOW_WIDTH: f32 = 460.0;
+const MIN_WINDOW_HEIGHT: f32 = 500.0;
 
 fn main() -> eframe::Result {
     let main_started_at = Instant::now();

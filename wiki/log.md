@@ -61,3 +61,8 @@
 ## [2026-05-22] plan | Vercel-style utility console UI
 - Added validation runbook for the pure Rust egui console redesign.
 - Validation covers static checks, visual smoke, action behavior, diagnostics, and tray regression.
+
+## [2026-05-24] plan | One-click connection workbench UI
+- Planned the Vercel-style console redesign as a two-zone one-click connection workbench.
+- The implementation keeps Bluetooth, audio, retry, recent-device persistence, and tray behavior unchanged.
+- Validation now checks recommendation priority, primary action clarity, feedback line behavior, diagnostics, narrow layout, and streaming controls.

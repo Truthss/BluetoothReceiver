@@ -2,5 +2,9 @@
 pub mod components;
 #[path = "ui/copy.rs"]
 pub mod copy;
+#[path = "ui/presentation.rs"]
+pub mod presentation;
 #[path = "ui/theme.rs"]
 pub mod theme;
+#[path = "ui/workbench.rs"]
+pub mod workbench;

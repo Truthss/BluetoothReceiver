@@ -21,24 +21,30 @@ All three commands must pass before manual UI validation.
 ## Visual Smoke
 
 1. Launch the app with `rtk powershell -NoProfile -Command "cargo run"`.
-2. Confirm the first viewport shows `BluetoothReceiver`, `LOCAL AUDIO SINK`, current state, and status detail.
-3. Confirm no mojibake text appears in visible UI labels.
-4. Confirm the background is near-white and the primary action is ink black.
-5. Confirm the top area contains one large, subtle mesh-gradient atmosphere.
-6. Confirm device rows use `Recent`, `Paired`, or `Not paired` markers.
-7. Confirm diagnostics render as readable rows with severity, title, detail, and action.
-8. Confirm disabled actions look disabled but remain readable.
-9. Confirm the close-to-tray behavior still works when the tray runtime is active.
+2. Confirm the default window opens as a two-zone workbench at about `720 x 520`.
+3. Confirm the left connection panel shows `BluetoothReceiver`, `LOCAL AUDIO SINK`, current state, recommended target, primary action, feedback line, and secondary actions.
+4. Confirm the right device workspace shows the recommended device first when a paired recommended device exists.
+5. Confirm other paired devices remain readable and connectable when the app is `Ready`.
+6. Confirm unpaired devices are not connectable and do not appear as the recommended target.
+7. Confirm diagnostics appear only when diagnostic entries exist.
+8. Confirm disabled connect states explain why the action is unavailable, especially while the audio path is preparing.
+9. Confirm `Streaming` uses `Disconnect` as the primary action and keeps `Hide` secondary when the tray runtime is active.
+10. Confirm the mesh atmosphere is subtle, shell-scale, and not repeated inside buttons, badges, or device rows.
+11. Confirm no mojibake text appears in visible UI labels.
 
 ## Behavior Smoke
 
 1. Click `Refresh`.
 2. If a paired phone is available, confirm the app reaches `Ready`.
-3. Click `Connect` on a paired device.
-4. Confirm the state changes to `Streaming` or a diagnostic appears.
-5. Click `Disconnect` while streaming.
-6. Confirm the app returns to retry-ready state.
-7. Click `Retry` and confirm it still uses the previous device path.
+3. Confirm the left panel primary action changes to `Connect <device name>` for the recommended paired device.
+4. Click the primary connect action.
+5. Confirm the feedback line changes to a connecting, preparing, streaming, or failure message.
+6. Confirm the state changes to `Streaming` or a diagnostic appears.
+7. Click `Disconnect` while streaming.
+8. Confirm the app returns to retry-ready state.
+9. Click `Retry` if the UI enters `Recoverable Error`.
+10. Confirm retry still uses the previous device path when a previous device is available.
+11. Resize the window below the wide threshold and confirm the connection panel stacks above the device workspace.
 
 ## Failure Notes
 
